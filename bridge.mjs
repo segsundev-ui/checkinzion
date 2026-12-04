@@ -2,9 +2,10 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import { androidInputArgs, isAndroidControl } from './android-controls.mjs';
+import { receptionApp } from './android-app.mjs';
+import { inputIfAppIsFocused, readAndroidScreen } from './android-screen.mjs';
 
 const run = promisify(execFile);
-const appId = 'com.tisoft.multi_autoatendimento';
 const serial = process.env.ANDROID_SERIAL ?? 'emulator-5554';
 const videoDevice = process.env.VIDEO_DEVICE ?? '/dev/video10';
 const cameraMode = process.env.CAMERA_MODE ?? (process.platform === 'win32' ? 'screen' : 'v4l2');
@@ -55,6 +56,7 @@ let waiting;
 let exiting = false;
 let lastSocketError;
 let lastLaunchAttempt = -Infinity;
+let lastPublished;
 
 function blankCamera() {
   lastFrame = blankFrame;
@@ -90,19 +92,10 @@ async function android(...args) {
   const { stdout } = await run(adb, ['-s', serial, ...args], {
     encoding: 'buffer',
     timeout: 3500,
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: 17 * 1024 * 1024,
     windowsHide: true,
   });
   return stdout;
-}
-
-async function focusedWindow() {
-  const output = (await android('shell', 'dumpsys', 'window')).toString();
-  return output.split('\n').find(line => line.includes('mCurrentFocus=')) ?? '';
-}
-
-function isAppWindow(window) {
-  return window.includes(` ${appId}/`);
 }
 
 async function capture() {
@@ -111,30 +104,31 @@ async function capture() {
   const assignedSession = session;
   let deviceState = 'waiting-device';
   try {
-    if (!assignedSession || connection?.readyState !== WebSocket.OPEN || connection.bufferedAmount > 750_000) return;
-    const window = await focusedWindow();
-    deviceState = 'waiting-app';
-    if (!isAppWindow(window)) {
-      const now = performance.now();
-      if (window.includes(' com.android.launcher3/') && now - lastLaunchAttempt >= 6000
-        && socket === connection && session === assignedSession) {
-        lastLaunchAttempt = now;
-        await android('shell', 'am', 'start', '-n', `${appId}/.MainActivity`);
-      }
-      throw new Error('App fora de foco');
-    }
-    const png = await android('exec-out', 'screencap', '-p');
-    if (png.length < 24 || png.length > 2 * 1024 * 1024 || png.readUInt32BE(0) !== 0x89504e47) return;
-    if (!isAppWindow(await focusedWindow())) throw new Error('App fora de foco');
+    if (!assignedSession || connection?.readyState !== WebSocket.OPEN || connection.bufferedAmount > 175_000) return;
+    const frame = await readAndroidScreen(android);
     if (socket !== connection || session !== assignedSession) return;
-    captureSize = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+    if (frame.state) {
+      deviceState = frame.state === 'launcher' ? 'waiting-app' : frame.state;
+      const now = performance.now();
+      if (frame.state === 'launcher' && now - lastLaunchAttempt >= 6000) {
+        lastLaunchAttempt = now;
+        await android('shell', 'am', 'start', '-n', receptionApp.activity);
+      }
+      throw new Error(deviceState);
+    }
+    if (frame.data.length > 2 * 1024 * 1024) return;
+    captureSize = { width: frame.width, height: frame.height };
     waiting = undefined;
+    const now = performance.now();
+    if (lastPublished && now - lastPublished.time < 2200 && lastPublished.data.equals(frame.data)) return;
+    lastPublished = { data: frame.data, time: now };
     const header = Buffer.alloc(4);
     header.writeUInt32BE(assignedSession);
-    connection.send(Buffer.concat([header, png]));
+    connection.send(Buffer.concat([header, frame.data]));
   } catch {
     if (session !== assignedSession || socket !== connection) return;
     captureSize = undefined;
+    lastPublished = undefined;
     blankCamera();
     if (waiting !== deviceState && connection?.readyState === WebSocket.OPEN) {
       waiting = deviceState;
@@ -142,8 +136,8 @@ async function capture() {
     }
   } finally {
     if (!exiting) {
-      const delay = assignedSession && !waiting ? Math.max(35, 220 - (performance.now() - started)) : 250;
-      captureTimer = setTimeout(capture, waiting ? 750 : delay);
+      const delay = assignedSession && !waiting ? Math.max(25, 165 - (performance.now() - started)) : 165;
+      captureTimer = setTimeout(capture, waiting ? 600 : delay);
     }
   }
 }
@@ -155,9 +149,7 @@ async function input(message) {
   if (inputInProgress || !assignedSession || !size) return;
   inputInProgress = true;
   try {
-    if (isAppWindow(await focusedWindow()) && session === assignedSession) {
-      await android('shell', 'input', ...androidInputArgs(message, size));
-    }
+    await android('shell', inputIfAppIsFocused(androidInputArgs(message, size)));
   } catch {
     if (session === assignedSession) captureSize = undefined;
   } finally {
@@ -199,6 +191,7 @@ function connect() {
       waiting = undefined;
       cameraActive = false;
       captureSize = undefined;
+      lastPublished = undefined;
       blankCamera();
     }
     if (message?.type === 'camera') {
@@ -217,6 +210,7 @@ function connect() {
     session = undefined;
     cameraActive = false;
     captureSize = undefined;
+    lastPublished = undefined;
     blankCamera();
     if (!exiting) setTimeout(connect, 2500);
   });

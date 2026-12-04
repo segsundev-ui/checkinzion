@@ -1,6 +1,6 @@
 # Check-in do Festival de Natal
 
-O [Android Emulator](https://developer.android.com/studio/run/emulator) executa o APK original do **Multi Autoatendimento 2026.11.27**. O site mostra a tela do APK, encaminha os toques e entrega a imagem da câmera do iPhone. O APK faz a leitura da pulseira e aplica o fluxo da empresa.
+O [Android Emulator](https://developer.android.com/studio/run/emulator) executa o APK original do **Recepção de Clientes 2026.11.27**. O site mostra a tela do APK e encaminha os toques. A ponte Linux pode encaminhar a câmera do iPhone ao Android. O APK usa a conexão com o PDVLegal para registrar o check-in.
 
 ```text
 iPhone (Safari/PWA) ←→ Render Web Service (HTTPS) ←→ ponte Android (WSS)
@@ -48,11 +48,11 @@ O serviço usa o endereço `onrender.com` como origem padrão. Configure `PUBLIC
 
 ## Máquina que executa o APK
 
-O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar.
+O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. A ponte captura a tela e comprime as imagens nessa máquina. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar.
 
 ### Windows para abrir e controlar o APK pelo navegador
 
-Use o [Android Emulator](https://developer.android.com/studio/run/emulator) com um AVD x86-64 chamado `FestivalAPK`. Na pasta do projeto, rode `npm ci`. Configure `BRIDGE_TOKEN` na sessão local e execute `npm run android:windows`. O inicializador usa a URL do serviço atual, confere o SHA-256 do arquivo original na pasta Downloads e instala o APK preservando os dados do AVD. Se precisar, use `ANDROID_HOME`, `ANDROID_AVD_HOME`, `ANDROID_AVD_NAME`, `APK_PATH` e `RELAY_URL` para apontar o inicializador às suas instalações.
+Use o [Android Emulator](https://developer.android.com/studio/run/emulator) com um AVD x86-64 chamado `FestivalAPK`. Na pasta do projeto, rode `npm ci`. Configure `BRIDGE_TOKEN` na sessão local e execute `npm run android:windows`. O inicializador usa a URL do serviço atual, confere o SHA-256 de `app-release.apk` na pasta Downloads e instala o APK preservando os dados do AVD. Se precisar, use `ANDROID_HOME`, `ANDROID_AVD_HOME`, `ANDROID_AVD_NAME`, `APK_PATH` e `RELAY_URL` para apontar o inicializador às suas instalações.
 
 ### Linux para transmitir a câmera do iPhone ao APK
 
@@ -80,12 +80,12 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 
    ```sh
    cd /pasta/do/apk
-   printf '%s\n' 'e864673ba72ef9a4349e436b8da799c7e8ade1ad02fcd1028b22330e6fadab6f  multi-autoatendimento.apk' \
-     | sha256sum -c - && adb -s emulator-5554 install multi-autoatendimento.apk
-   adb -s emulator-5554 shell am start -n com.tisoft.multi_autoatendimento/.MainActivity
+   printf '%s\n' '89c0d68d6612659f7c517017b58d55b5253e522aa094a548cc6a6132a70e14df  app-release.apk' \
+     | sha256sum -c - && adb -s emulator-5554 install -r app-release.apk
+   adb -s emulator-5554 shell am start -n com.tisoft.recepcao_pdv/.MainActivity
    ```
 
-   Faça o login e conceda as permissões do aplicativo no Android antes de operar pelo iPhone. Deixe o fluxo de leitura da empresa aberto. Os toques na página funcionam enquanto o APK está em primeiro plano.
+   Em **Configurações**, informe o IP ou DNS do servidor PDVLegal e valide a conexão e a licença. Conceda a permissão de câmera no Android e deixe o fluxo de leitura aberto para operar pelo iPhone.
 
 ## Validação com iPhone e pulseira
 
@@ -93,7 +93,7 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Use o olho para conferir o código enquanto digita. A sessão pode ser retomada na mesma aba por até 12 horas. Ao clicar em **Sair**, o site encerra a sessão e libera o Android para o próximo celular.
 3. Assim que um Android ficar disponível, a tela do APK aparece. O controle **Câmera do iPhone** fica disponível nas pontes configuradas para receber a câmera. O estado **Aguardando Android** indica que o código foi aceito e que o site espera a conexão do emulador.
 4. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
-5. Se a pulseira também tiver NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. Leitura obrigatória do chip precisa de um equipamento compatível. A câmera do PWA lê apenas o código impresso.
+5. Para pulseiras com NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. O [Android Emulator](https://developer.android.com/studio/run/advanced-emulator-usage#limitations) não oferece NFC. Se o fluxo exigir o chip, use um aparelho ou leitor NFC compatível com o PDVLegal.
 
 ## Mais de um celular ao mesmo tempo
 

@@ -10,5 +10,5 @@
     "android:windows": "node windows-android.mjs",
     "test": "node --test"
   },
-  "dependencies": { "ws": "8.23.1" }
+  "dependencies": { "sharp": "0.35.6", "ws": "8.23.1" }
 }

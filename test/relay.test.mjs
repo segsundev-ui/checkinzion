@@ -12,10 +12,10 @@ const origin = 'http://127.0.0.1';
 const signedImage = Buffer.from('ffd801020304ffd9', 'hex');
 const screenImage = await readFile(new URL('../public/icon.png', import.meta.url));
 
-function screenFrame(session) {
+function screenFrame(session, image = screenImage) {
   const header = Buffer.alloc(4);
   header.writeUInt32BE(session);
-  return Buffer.concat([header, screenImage]);
+  return Buffer.concat([header, image]);
 }
 
 async function acceptedSession(phone) {
@@ -325,8 +325,10 @@ test('conecta iPhones por HTTP, retoma a sessão e libera o Android para a fila'
   const secondScreen = request(second.id);
   android.send({ type: 'waiting-app', session: assignmentAfterResume.session });
   android.send(screenFrame(assignmentAfterResume.session));
-  android.send(screenFrame(secondAssignment.session));
-  assert.deepEqual(Buffer.from(await (await secondScreen).arrayBuffer()), screenImage);
+  android.send(screenFrame(secondAssignment.session, signedImage));
+  const jpeg = await secondScreen;
+  assert.equal(jpeg.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await jpeg.arrayBuffer()), signedImage);
   assert.equal((await login({ type: 'resume', sessionToken }).then(response => response.json())).code, 4002);
   await request(second.id, 'DELETE');
 });

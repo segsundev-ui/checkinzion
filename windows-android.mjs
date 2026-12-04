@@ -7,16 +7,16 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { receptionApp } from './android-app.mjs';
 
 const run = promisify(execFile);
-const packageName = 'com.tisoft.multi_autoatendimento';
-const apkHash = 'e864673ba72ef9a4349e436b8da799c7e8ade1ad02fcd1028b22330e6fadab6f';
+const { packageName, activity, sha256: apkHash, filename } = receptionApp;
 const preparedSdk = join(tmpdir(), 'festival-natal-android');
 const standardSdk = join(process.env.LOCALAPPDATA ?? tmpdir(), 'Android', 'Sdk');
 const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
   || (existsSync(join(standardSdk, 'emulator', 'emulator.exe')) ? standardSdk : preparedSdk);
 const avdName = process.env.ANDROID_AVD_NAME ?? 'FestivalAPK';
-const apk = process.env.APK_PATH ?? join(process.env.USERPROFILE ?? tmpdir(), 'Downloads', 'multi-autoatendimento.apk');
+const apk = process.env.APK_PATH ?? join(process.env.USERPROFILE ?? tmpdir(), 'Downloads', filename);
 const adbBin = join(sdk, 'platform-tools', 'adb.exe');
 const emulatorBin = join(sdk, 'emulator', 'emulator.exe');
 const port = Number(process.env.ANDROID_PORT ?? 5562);
@@ -110,10 +110,9 @@ async function runAndroid() {
     const { stdout } = await execute(adbBin, ['-s', serial, 'install', '-r', apk], 90_000);
     if (!/^Success\s*$/m.test(stdout)) throw new Error('O Android não instalou o APK.');
   }
-  const { stdout: start } = await execute(adbBin, ['-s', serial, 'shell', 'am', 'start', '-W', '-n',
-    `${packageName}/.MainActivity`], 30_000);
-  if (!/^Status: ok\s*$/m.test(start)) throw new Error('O Android não abriu o Multi Autoatendimento.');
-  console.log('APK original aberto. Conectando ao site.');
+  const { stdout: start } = await execute(adbBin, ['-s', serial, 'shell', 'am', 'start', '-W', '-n', activity], 30_000);
+  if (!/^Status: ok\s*$/m.test(start)) throw new Error('O Android não abriu o Recepção de Clientes.');
+  console.log('Recepção de Clientes aberto. Conectando ao site.');
 
   bridge = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'bridge.mjs')], {
     env: { ...deviceEnv, BRIDGE_TOKEN: bridgeToken, ADB_BIN: adbBin, ANDROID_SERIAL: serial,

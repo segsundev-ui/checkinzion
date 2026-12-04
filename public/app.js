@@ -124,7 +124,7 @@ function setBridge(connected, camera = false) {
   bridgeCamera = camera;
   stopCamera();
   clearScreen();
-  if (connected) setStage('Android conectado', 'Carregando a tela do Multi Autoatendimento.');
+  if (connected) setStage('Android conectado', 'Carregando a tela do Recepção de Clientes.');
   else setStage('Aguardando Android', 'A tela do aplicativo aparece assim que o emulador se conectar.');
 }
 
@@ -133,7 +133,7 @@ function displayFrame(frame) {
     nextFrame = frame;
     return;
   }
-  const url = URL.createObjectURL(frame.type === 'image/png' ? frame : new Blob([frame], { type: 'image/png' }));
+  const url = URL.createObjectURL(frame);
   loadingUrl = url;
   function complete() {
     loadingUrl = undefined;
@@ -188,6 +188,7 @@ function openConnection(authentication) {
   let connection;
   try {
     connection = http ? new HttpStation(authentication) : new WebSocket(url);
+    if (!http) connection.binaryType = 'arraybuffer';
   } catch (error) {
     if (http) throw error;
     useHttp = true;
@@ -204,10 +205,15 @@ function openConnection(authentication) {
   }, { once: true });
   connection.addEventListener('message', ({ data }) => {
     if (socket !== connection) return;
-    if (data instanceof Blob) {
+    if (data instanceof Blob || data instanceof ArrayBuffer) {
       if (bridgeOnline) {
         reconnectAttempts = 0;
-        displayFrame(data);
+        if (data instanceof Blob) displayFrame(data);
+        else {
+          const signature = new Uint8Array(data, 0, 2);
+          const type = signature[0] === 0xff && signature[1] === 0xd8 ? 'image/jpeg' : 'image/png';
+          displayFrame(new Blob([data], { type }));
+        }
       }
       return;
     }
@@ -235,7 +241,7 @@ function openConnection(authentication) {
     if (message.type === 'waiting-app') {
       stopCamera();
       clearScreen();
-      setStage('Aguardando aplicativo', 'Abra o Multi Autoatendimento no Android para liberar a tela.');
+      setStage('Aguardando aplicativo', 'Abra o Recepção de Clientes no Android para liberar a tela.');
     }
     if (message.type === 'waiting-device') {
       stopCamera();

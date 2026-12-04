@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import sharp from 'sharp';
 import WebSocket from 'ws';
 import { createRelay } from '../server.mjs';
 
@@ -46,6 +47,7 @@ async function simulateBrowser(t, iphone) {
   await once(relay, 'listening');
 
   const icon = await readFile(new URL('../public/icon.png', import.meta.url));
+  const screenshot = iphone ? await sharp(icon).jpeg().toBuffer() : icon;
   const frames = [];
   const messages = [];
   bridge = new WebSocket(url.replace('http:', 'ws:') + '/bridge', {
@@ -61,7 +63,7 @@ async function simulateBrowser(t, iphone) {
     if (message.type === 'operator' && message.connected) {
       const header = Buffer.alloc(4);
       header.writeUInt32BE(message.session);
-      bridge.send(Buffer.concat([header, icon]));
+      bridge.send(Buffer.concat([header, screenshot]));
     }
   });
   await once(bridge, 'open');

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { isAndroidControl } from './android-controls.mjs';
 import { createHttpStation } from './http-station.mjs';
+import { screenMime } from './screen-frame.mjs';
 
 const files = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
@@ -26,7 +27,6 @@ const MAX_WAITING_OPERATORS = 30;
 const AUTH_WINDOW = 60_000;
 const ACCESS_SESSION_LIFETIME = 12 * 60 * 60 * 1000;
 const MAX_ACCESS_SESSIONS = 512;
-const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function matches(secret, candidate) {
   if (typeof candidate !== 'string') return false;
@@ -299,9 +299,9 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
       connection.on('message', (data, binary) => {
         if (!slot.operator) return;
         if (binary) {
-          if (data.length < SESSION_HEADER + PNG.length || data.readUInt32BE(0) !== slot.session) return;
-          const png = data.subarray(SESSION_HEADER);
-          if (png.subarray(0, PNG.length).equals(PNG)) send(slot.operator.socket, png, true);
+          if (data.length <= SESSION_HEADER || data.readUInt32BE(0) !== slot.session) return;
+          const frame = data.subarray(SESSION_HEADER);
+          if (screenMime(frame)) send(slot.operator.socket, frame, true);
           return;
         }
         const message = json(data);

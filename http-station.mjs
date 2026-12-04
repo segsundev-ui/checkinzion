@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { screenMime } from './screen-frame.mjs';
 
 const POLL_WINDOW = 6000;
 const LEASE = 25_000;
@@ -76,7 +77,7 @@ class HttpOperator extends EventEmitter {
     else if (this.#frame) {
       const frame = this.#frame;
       this.#frame = undefined;
-      finish(() => response.writeHead(200, { 'Content-Type': 'image/png' }).end(frame));
+      finish(() => response.writeHead(200, { 'Content-Type': screenMime(frame) }).end(frame));
     }
   }
 

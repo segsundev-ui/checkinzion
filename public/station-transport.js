@@ -60,7 +60,8 @@ export class HttpStation extends EventTarget {
     while (this.readyState === OPEN) {
       const result = await fetchStation(path, { headers: this.#headers() }, response => {
         if (response.status === 204) return;
-        if (response.headers.get('Content-Type') === 'image/png') return response.blob();
+        const type = response.headers.get('Content-Type');
+        if (type === 'image/jpeg' || type === 'image/png') return response.blob();
         return response.json();
       });
       if (result instanceof Blob) this.#deliver(result);
