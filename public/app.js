@@ -18,6 +18,8 @@ const preview = byId('preview');
 const android = byId('android');
 const screen = byId('screen');
 const retry = byId('retry');
+const fullscreen = byId('fullscreen');
+const screenMenu = byId('screen-menu');
 const canvas = document.createElement('canvas');
 const drawing = canvas.getContext('2d', { alpha: false });
 canvas.width = 1280;
@@ -39,6 +41,7 @@ let resumeToken;
 let reconnectTimer;
 let reconnectAttempts = 0;
 let useHttp = prefersHttpStation();
+let preferFullscreen = useHttp || matchMedia('(pointer: coarse) and (max-width: 600px)').matches;
 let leavingPage = false;
 const sessionKey = 'checkin-festival-session';
 try { resumeToken = sessionStorage.getItem(sessionKey); } catch {}
@@ -92,6 +95,34 @@ function toggleKeyboard(open) {
   else byId('remote-text').value = '';
 }
 
+function showScreenTools(open) {
+  stationView.dataset.tools = String(open);
+  screenMenu.setAttribute('aria-expanded', String(open));
+  screenMenu.setAttribute('aria-label', open ? 'Ocultar controles' : 'Mostrar controles');
+  if (!open) toggleKeyboard(false);
+}
+
+function setFullscreen(enabled) {
+  stationView.dataset.fullscreen = String(enabled);
+  screenMenu.hidden = !enabled;
+  fullscreen.setAttribute('aria-pressed', String(enabled));
+  byId('fullscreen-label').textContent = enabled ? 'Reduzir tela' : 'Tela cheia';
+  showScreenTools(false);
+}
+
+fullscreen.addEventListener('click', () => {
+  preferFullscreen = stationView.dataset.fullscreen !== 'true';
+  setFullscreen(preferFullscreen);
+  (preferFullscreen ? screenMenu : fullscreen).focus();
+});
+screenMenu.addEventListener('click', () => showScreenTools(stationView.dataset.tools !== 'true'));
+
+const visualViewport = window.visualViewport;
+visualViewport?.addEventListener('resize', () => {
+  const offset = Math.max(0, window.innerHeight - visualViewport.height - visualViewport.offsetTop);
+  stationView.style.setProperty('--keyboard-offset', `${offset}px`);
+});
+
 function stopCamera() {
   const wasStreaming = Boolean(stream);
   clearTimeout(timer);
@@ -109,7 +140,8 @@ function clearScreen() {
   gesture = undefined;
   android.hidden = true;
   controls.hidden = true;
-  toggleKeyboard(false);
+  fullscreen.hidden = true;
+  setFullscreen(false);
   screen.removeAttribute('src');
   if (screenUrl) URL.revokeObjectURL(screenUrl);
   screenUrl = undefined;
@@ -151,6 +183,8 @@ function displayFrame(frame) {
     if (android.hidden) {
       android.hidden = false;
       controls.hidden = false;
+      fullscreen.hidden = false;
+      setFullscreen(preferFullscreen);
       setStage('Ao vivo', '', true);
       updateCameraButtons();
     }

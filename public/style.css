@@ -218,3 +218,83 @@ video {
   .controls { margin-top: 8px; }
   .secondary { font-size: .83rem; padding-inline: 9px; }
 }
+
+.workspace[data-fullscreen="true"] {
+  position: fixed;
+  inset: 0;
+  min-height: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: #101713;
+}
+
+.workspace[data-fullscreen="true"] .workspace-content,
+.workspace[data-fullscreen="true"] .device-area {
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.workspace[data-fullscreen="true"] .device-area {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.workspace[data-fullscreen="true"] #screen {
+  max-block-size: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  border-radius: 0;
+}
+
+.workspace[data-fullscreen="true"][data-tools="false"] :is(.toolbar, .station-tools) { display: none; }
+
+.workspace[data-fullscreen="true"] :is(.toolbar, .station-tools) {
+  position: absolute;
+  z-index: 2;
+  inset-inline: max(12px, env(safe-area-inset-left), calc((100% - 560px) / 2))
+    max(12px, env(safe-area-inset-right), calc((100% - 560px) / 2));
+  padding: 12px;
+  border: 1px solid #dce7df;
+  border-radius: 16px;
+  background: #f9fcfa;
+  box-shadow: 0 6px 24px #0b231e44;
+}
+
+.workspace[data-fullscreen="true"] .toolbar { inset-block-start: max(12px, env(safe-area-inset-top)); }
+.workspace[data-fullscreen="true"] .station-tools {
+  inset-block-end: calc(max(12px, env(safe-area-inset-bottom)) + 58px + var(--keyboard-offset, 0px));
+}
+.workspace[data-fullscreen="true"] .controls { margin-top: 0; }
+.workspace[data-fullscreen="true"] #preview {
+  position: absolute;
+  inset-inline-start: max(12px, env(safe-area-inset-left));
+  inset-block-end: max(12px, env(safe-area-inset-bottom));
+  width: min(30vw, 160px);
+  max-height: 24dvh;
+  border: 1px solid #cfe0d4;
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.screen-menu {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  inset-block-end: max(12px, env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid #f5faf595;
+  border-radius: 15px;
+  background: #14362cea;
+  color: #fff;
+  box-shadow: 0 3px 15px #0b161960;
+}
+.menu-close, .screen-menu[aria-expanded="true"] .menu-open { display: none; }
+.screen-menu[aria-expanded="true"] .menu-close { display: block; }

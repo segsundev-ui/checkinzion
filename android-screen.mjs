@@ -8,6 +8,8 @@ const frameEnd = Buffer.from('FESTIVALCAPOK');
 const away = Buffer.from('FESTIVALWAITAPP');
 const launcher = Buffer.from('FESTIVALLAUNCHER');
 let supportsRaw = true;
+let cachedRaw;
+let cachedScreen;
 
 function captureCommand(options = '') {
   // The image stays local unless the target app has focus before and after capture.
@@ -51,13 +53,16 @@ export async function readAndroidScreen(android) {
     if (result.state) return result;
     const raw = result.data && rawScreen(result.data);
     if (raw) {
+      if (cachedRaw?.equals(result.data)) return cachedScreen;
       const { width, height, channels, pixels } = raw;
       const data = await sharp(pixels, { raw: { width, height, channels } })
         .removeAlpha()
         .resize({ width: 720, height: 1280, fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 76 })
         .toBuffer();
-      return { data, width, height };
+      cachedRaw = result.data;
+      cachedScreen = { data, width, height };
+      return cachedScreen;
     }
     supportsRaw = false;
   }

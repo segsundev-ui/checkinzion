@@ -8,7 +8,7 @@ iPhone (Safari/PWA) ←→ Render Web Service (HTTPS) ←→ ponte Android (WSS)
                                                      Android + APK original
 ```
 
-Todos entram pela mesma URL com um código compartilhado. O Web Service do Render serve o frontend e o backend. Ele distribui os celulares entre até dez emuladores e mantém uma fila quando todos estão ocupados. Cada emulador atende a um celular por vez. O Android precisa alcançar o sistema da empresa.
+Todos entram pela mesma URL com um código compartilhado. O Web Service do Render serve o frontend e o backend. Ele distribui os celulares entre até doze emuladores conectados e mantém uma fila quando todos estão ocupados. Cada emulador atende a um celular por vez. O Android precisa alcançar o sistema da empresa.
 
 ## Testes locais
 
@@ -19,7 +19,7 @@ npm ci
 npm test
 ```
 
-Os testes usam Androids e celulares simulados para verificar dez conexões simultâneas, fila, reconexão, isolamento das telas, envio de imagens, toques e limite de tentativas de código. As simulações usam dados locais.
+Os testes usam Androids e celulares simulados para verificar doze conexões simultâneas, fila, reconexão, isolamento das telas, envio de imagens, toques e limite de tentativas de código. As simulações usam dados locais.
 
 Para testar a tela e a câmera simulada no Chrome, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. O perfil de desktop usa WebSocket. O perfil de iPhone recebe a tela continuamente por HTTPS e pode recorrer às consultas HTTP quando a rede interrompe a transmissão. Use um iPhone físico para validar o Safari.
 
@@ -49,6 +49,8 @@ O serviço usa o endereço `onrender.com` como origem padrão. Configure `PUBLIC
 ## Máquina que executa o APK
 
 O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. A ponte captura a tela e comprime as imagens nessa máquina. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar. Para operar sem depender de um PC ligado, hospede os emuladores em uma máquina com [virtualização KVM](https://github.com/google/android-emulator-container-scripts#requirements) e acesso ao PDVLegal.
+
+O Web Service atual tem 512 MB de RAM e a instância consultada não expõe `/dev/kvm`. A emulação por software do [Android Emulator](https://developer.android.com/studio/run/emulator-commandline) é documentada como lenta e sem suporte. Valide a hospedagem do Android antes de usar o site para a operação.
 
 ### Windows para abrir e controlar o APK pelo navegador
 
@@ -91,7 +93,7 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 
 1. Abra a URL HTTPS no Safari. Use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer.
 2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Use o olho para conferir o código enquanto digita. A sessão pode ser retomada na mesma aba por até 12 horas. Ao clicar em **Sair**, o site encerra a sessão e libera o Android para o próximo celular.
-3. Assim que um Android ficar disponível, a tela do APK aparece. O controle **Câmera do iPhone** fica disponível nas pontes configuradas para receber a câmera. O estado **Aguardando Android** indica que o código foi aceito e que o site espera a conexão do emulador.
+3. Assim que um Android ficar disponível, a tela cheia do APK aparece no iPhone. Abra o botão de três pontos para ver os controles, reduzir a tela ou sair. O controle **Câmera do iPhone** fica disponível nas pontes configuradas para receber a câmera. O estado **Aguardando Android** indica que o código foi aceito e que o site espera a conexão do emulador.
 4. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
 5. Para pulseiras com NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. O [Android Emulator](https://developer.android.com/studio/run/advanced-emulator-usage#limitations) não oferece NFC. Se o fluxo exigir o chip, use um aparelho ou leitor NFC compatível com o PDVLegal.
 

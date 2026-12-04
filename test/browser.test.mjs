@@ -58,7 +58,9 @@ async function simulateBrowser(t, iphone, blockStream = false) {
   await once(relay, 'listening');
 
   const icon = await readFile(new URL('../public/icon.png', import.meta.url));
-  const screenshot = iphone ? await sharp(icon).jpeg().toBuffer() : icon;
+  const screenshot = iphone
+    ? await sharp(icon).extend({ top: 256, bottom: 256, left: 0, right: 0, background: '#f2f5f1' }).jpeg().toBuffer()
+    : icon;
   const frames = [];
   const messages = [];
   bridge = new WebSocket(url.replace('http:', 'ws:') + '/bridge', {
@@ -150,6 +152,23 @@ async function simulateBrowser(t, iphone, blockStream = false) {
   if (iphone) {
     assert.ok(requests.includes('GET /api/station/stream'));
     assert.equal(requests.includes('GET /api/station'), blockStream);
+    assert.equal(await evaluate('document.querySelector("#station").dataset.fullscreen'), 'true');
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#station-toolbar")).display'), 'none');
+    const bounds = await evaluate(`(() => {
+      const rect = document.querySelector('#screen').getBoundingClientRect();
+      return { x: rect.left + rect.width * .25, y: rect.top + rect.height * .5,
+        imageWidth: rect.width, imageHeight: rect.height, viewport: innerHeight };
+    })()`);
+    assert.ok(bounds.imageHeight >= bounds.viewport * .9);
+    assert.equal(Math.round(bounds.imageHeight / bounds.imageWidth), 2);
+    await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bounds.x, y: bounds.y }] });
+    await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const tap = await waitUntil(() => messages.find(message => message.type === 'tap'), 'O toque em tela cheia não chegou');
+    assert.ok(Math.abs(tap.x - .25) < .02 && Math.abs(tap.y - .5) < .02);
+    await evaluate('document.querySelector("#screen-menu").click()');
+    assert.equal(await evaluate('document.querySelector("#screen-menu").getAttribute("aria-expanded")'), 'true');
+    await evaluate('document.querySelector("#fullscreen").click()');
+    assert.equal(await evaluate('document.querySelector("#station").dataset.fullscreen'), 'false');
   }
   await evaluate('document.querySelector("#start").click()');
   await waitUntil(() => frames.length >= 3, 'A câmera simulada não enviou quadros');
@@ -168,6 +187,7 @@ async function simulateBrowser(t, iphone, blockStream = false) {
   );
   assert.equal(await evaluate('document.querySelector("#code").value'), '');
   assert.equal(await evaluate('sessionStorage.getItem("checkin-festival-session").length'), 43);
+  if (iphone) await evaluate('document.querySelector("#screen-menu").click()');
   await evaluate('document.querySelector("#disconnect").click()');
   await waitUntil(() => evaluate('!document.querySelector("#login").hidden'), 'O botão Sair não encerrou a sessão');
   assert.equal(await evaluate('sessionStorage.getItem("checkin-festival-session")'), null);

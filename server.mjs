@@ -22,8 +22,9 @@ const assets = new Map(files.map(([path, file, type]) => [
 const MAX_JPEG = 512 * 1024;
 const MAX_SCREEN = 2 * 1024 * 1024;
 const SESSION_HEADER = 4;
-const MAX_ANDROID_SESSIONS = 10;
+const MAX_ANDROID_SESSIONS = 12;
 const MAX_WAITING_OPERATORS = 30;
+const MAX_QUEUED_MEDIA = 256 * 1024;
 const AUTH_WINDOW = 60_000;
 const ACCESS_SESSION_LIFETIME = 12 * 60 * 60 * 1000;
 const MAX_ACCESS_SESSIONS = 512;
@@ -44,7 +45,7 @@ function json(data) {
 }
 
 function send(socket, value, binary = false) {
-  if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > MAX_SCREEN) return;
+  if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > (binary ? MAX_QUEUED_MEDIA : MAX_SCREEN)) return;
   socket.send(binary ? value : JSON.stringify(value), { binary });
 }
 
@@ -58,7 +59,7 @@ function relayCredentials(operatorToken, bridgeToken, stations) {
   const bridgeTokens = new Set();
   let defaultBridge;
   if (stations !== undefined && (!Array.isArray(stations) || !stations.length || stations.length > MAX_ANDROID_SESSIONS)) {
-    throw new Error('Configure de 1 a 10 estações em STATION_CONFIG.');
+    throw new Error(`Configure de 1 a ${MAX_ANDROID_SESSIONS} estações em STATION_CONFIG.`);
   }
   for (const entry of stations ?? [{ operatorToken, bridgeToken }]) {
     const { id, operatorToken: code, bridgeToken: key } = entry ?? {};

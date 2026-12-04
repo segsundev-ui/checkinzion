@@ -177,12 +177,13 @@ test('mantém o cadastro anterior de estações com códigos diferentes', async 
   assert.equal(secondBridge.inbox.length, 0);
 });
 
-test('distribui dez celulares com o mesmo código e libera a fila sem reaproveitar imagens', async t => {
+test('distribui doze celulares com o mesmo código e libera a fila sem reaproveitar imagens', async t => {
   const service = await station(t);
+  const capacity = 12;
   const androids = [];
   const phones = [];
   const assignments = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < capacity; i++) {
     const android = await service.bridge(bridgeToken, `portao-${i}`);
     assert.deepEqual(await android.take(), { type: 'operator', connected: false });
     androids.push(android);
@@ -195,7 +196,7 @@ test('distribui dez celulares com o mesmo código e libera a fila sem reaproveit
     assert.deepEqual(assignment, { type: 'operator', connected: true, session: i + 1 });
     assignments.push(assignment);
   }
-  await assert.rejects(service.bridge(bridgeToken, 'portao-10'), /503/);
+  await assert.rejects(service.bridge(bridgeToken, `portao-${capacity}`), /503/);
   for (const [index, phone] of phones.entries()) {
     const android = androids[index];
     const frame = Buffer.from(signedImage);
@@ -211,14 +212,14 @@ test('distribui dez celulares com o mesmo código e libera a fila sem reaproveit
   const waiting = await service.browser();
   waiting.send({ type: 'authenticate', token: operatorToken });
   await acceptedSession(waiting);
-  assert.deepEqual(await waiting.take(), { type: 'queued', position: 1, androids: 10 });
+  assert.deepEqual(await waiting.take(), { type: 'queued', position: 1, androids: capacity });
   waiting.send({ type: 'camera', active: true });
   waiting.send(signedImage);
   phones[0].peer.close();
   assert.deepEqual(await androids[0].take(), { type: 'operator', connected: false });
   assert.deepEqual(await waiting.take(), { type: 'bridge', connected: true });
   const newAssignment = await androids[0].take();
-  assert.deepEqual(newAssignment, { type: 'operator', connected: true, session: 11 });
+  assert.deepEqual(newAssignment, { type: 'operator', connected: true, session: capacity + 1 });
   androids[0].send(screenFrame(assignments[0].session));
   androids[0].send({ type: 'waiting-app', session: assignments[0].session });
   androids[0].send(screenFrame(newAssignment.session));
