@@ -26,12 +26,23 @@ const browserTest = {
   timeout: 30_000,
 };
 
-async function simulateBrowser(t, iphone) {
+async function simulateBrowser(t, iphone, blockStream = false) {
   const profile = await mkdtemp(join(tmpdir(), 'checkin-browser-test-'));
   const url = 'http://127.0.0.1:18482';
   const operatorToken = 'N4t4L7';
   const bridgeToken = 'simulacao-bridge-token-distinto-01234567';
   const relay = createRelay({ origin: url, operatorToken, bridgeToken });
+  const requests = [];
+  const [serve] = relay.listeners('request');
+  relay.off('request', serve);
+  relay.on('request', (request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    if (blockStream && request.url === '/api/station/stream') {
+      response.writeHead(503).end();
+      return;
+    }
+    serve(request, response);
+  });
   let bridge;
   let chrome;
   let devtools;
@@ -136,6 +147,10 @@ async function simulateBrowser(t, iphone) {
     'A tela simulada do Android não apareceu',
   );
   assert.equal(await evaluate('document.querySelector("#badge-text").textContent'), 'Ao vivo');
+  if (iphone) {
+    assert.ok(requests.includes('GET /api/station/stream'));
+    assert.equal(requests.includes('GET /api/station'), blockStream);
+  }
   await evaluate('document.querySelector("#start").click()');
   await waitUntil(() => frames.length >= 3, 'A câmera simulada não enviou quadros');
   assert.ok(frames.every(frame => frame[0] === 255 && frame[1] === 216 && frame.at(-1) === 217));
@@ -159,4 +174,5 @@ async function simulateBrowser(t, iphone) {
 }
 
 test('exibe a tela e envia a câmera simulada via WebSocket no Chrome', browserTest, t => simulateBrowser(t, false));
-test('exibe a tela e envia a câmera simulada por HTTP no perfil de iPhone', browserTest, t => simulateBrowser(t, true));
+test('exibe a tela e envia a câmera simulada pelo fluxo contínuo de iPhone', browserTest, t => simulateBrowser(t, true));
+test('mantém a tela do iPhone quando a rede bloqueia o fluxo contínuo', browserTest, t => simulateBrowser(t, true, true));

@@ -228,7 +228,7 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
     response.setHeader('Referrer-Policy', 'same-origin');
     response.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
     response.setHeader('Content-Security-Policy', `default-src 'self'; connect-src 'self' ${socketOrigin}; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
-    if (path === '/api/station' || path === '/api/station/input') {
+    if (['/api/station', '/api/station/input', '/api/station/stream'].includes(path)) {
       void httpStation(request, response, path, requestAddress(request)).catch(() => {
         if (!response.destroyed && !response.headersSent) response.writeHead(500).end();
         else if (!response.destroyed) response.end();

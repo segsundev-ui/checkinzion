@@ -21,7 +21,7 @@ npm test
 
 Os testes usam Androids e celulares simulados para verificar dez conexões simultâneas, fila, reconexão, isolamento das telas, envio de imagens, toques e limite de tentativas de código. As simulações usam dados locais.
 
-Para testar a tela e a câmera simulada no Chrome, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. Os testes usam WebSocket no perfil de desktop e consultas HTTP no perfil de iPhone, com WebSocket desativado. Use um iPhone físico para validar o Safari.
+Para testar a tela e a câmera simulada no Chrome, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. O perfil de desktop usa WebSocket. O perfil de iPhone recebe a tela continuamente por HTTPS e pode recorrer às consultas HTTP quando a rede interrompe a transmissão. Use um iPhone físico para validar o Safari.
 
 ## GitHub e Render
 
@@ -48,7 +48,7 @@ O serviço usa o endereço `onrender.com` como origem padrão. Configure `PUBLIC
 
 ## Máquina que executa o APK
 
-O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. A ponte captura a tela e comprime as imagens nessa máquina. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar.
+O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. A ponte captura a tela e comprime as imagens nessa máquina. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar. Para operar sem depender de um PC ligado, hospede os emuladores em uma máquina com [virtualização KVM](https://github.com/google/android-emulator-container-scripts#requirements) e acesso ao PDVLegal.
 
 ### Windows para abrir e controlar o APK pelo navegador
 
@@ -100,3 +100,5 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 Mantenha uma única instância do Web Service no Render. Para cada celular que pode ler em paralelo, abra um AVD com uma cópia do APK original e uma ponte com seu próprio `STATION_ID`, por exemplo `festival-01` e `festival-02`. As pontes usam a mesma URL e o mesmo `BRIDGE_TOKEN`. Se os AVDs estiverem na mesma máquina, cada um também precisa de sua própria porta ADB e de seu próprio `VIDEO_DEVICE`.
 
 Atualize o código da ponte junto com o site. O servidor associa as imagens à sessão atual de cada celular. Comece validando o APK, a conta da empresa e uma pulseira com um iPhone. Depois faça o teste de operação simultânea com a quantidade de emuladores prevista.
+
+Use dados Android separados e persistentes para cada emulador. Confirme com o PDVLegal quantos terminais a licença da operação pode ativar.

@@ -5,6 +5,14 @@ import { screenMime } from './screen-frame.mjs';
 const POLL_WINDOW = 6000;
 const LEASE = 25_000;
 const MAX_REPLACED = 256;
+const HEARTBEAT = Buffer.alloc(4);
+
+function streamPacket(response, payload, events = false) {
+  const packet = Buffer.allocUnsafe(4 + payload.length);
+  packet.writeUInt32BE(payload.length + (events ? 0x80000000 : 0));
+  payload.copy(packet, 4);
+  response.write(packet);
+}
 
 function respond(response, status, body) {
   if (response.destroyed) return;
@@ -34,6 +42,7 @@ class HttpOperator extends EventEmitter {
   closeInfo;
   #frame;
   #poll;
+  #stream;
   #lease;
 
   renew() {
@@ -55,6 +64,7 @@ class HttpOperator extends EventEmitter {
   }
 
   poll(response) {
+    this.#endStream();
     this.#poll?.finish();
     const finish = (deliver = () => respond(response, 204)) => {
       clearTimeout(timeout);
@@ -69,7 +79,44 @@ class HttpOperator extends EventEmitter {
     this.#flush();
   }
 
+  stream(response) {
+    this.#poll?.finish();
+    this.#endStream();
+    this.#stream = response;
+    response.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    response.write(HEARTBEAT);
+    const heartbeat = setInterval(() => {
+      if (!response.destroyed && !response.writableEnded && !response.writableNeedDrain) response.write(HEARTBEAT);
+    }, 4000).unref();
+    response.on('drain', () => { if (this.#stream === response) this.#flush(); });
+    response.once('close', () => {
+      clearInterval(heartbeat);
+      if (this.#stream === response) this.#stream = undefined;
+    });
+    this.#flush();
+  }
+
+  #endStream() {
+    const response = this.#stream;
+    this.#stream = undefined;
+    response?.end();
+  }
+
   #flush() {
+    const stream = this.#stream;
+    if (stream) {
+      if (stream.destroyed || stream.writableNeedDrain) return;
+      if (this.events.length) streamPacket(stream, Buffer.from(JSON.stringify(this.events.splice(0))), true);
+      if (this.#frame && !stream.writableNeedDrain) {
+        streamPacket(stream, this.#frame);
+        this.#frame = undefined;
+      }
+      return;
+    }
     if (!this.#poll) return;
     const { response, finish } = this.#poll;
     if (this.closeInfo) finish(() => respond(response, 410, this.closeInfo));
@@ -88,6 +135,7 @@ class HttpOperator extends EventEmitter {
     clearTimeout(this.#lease);
     this.#frame = undefined;
     this.events.length = 0;
+    this.#endStream();
     this.#flush();
     this.emit('close');
   }
@@ -100,7 +148,7 @@ export function createHttpStation(origin, attachOperator, maxCameraFrame) {
   return async (request, response, path, address) => {
     const method = request.method;
     // Cross-site writes are forbidden even if a browser sends no Origin header.
-    if ((method !== 'GET' && request.headers.origin !== origin)
+    if ((!['GET', 'HEAD'].includes(method) && request.headers.origin !== origin)
       || (request.headers.origin && request.headers.origin !== origin)) {
       return respond(response, 403);
     }
@@ -130,6 +178,8 @@ export function createHttpStation(origin, attachOperator, maxCameraFrame) {
     if (!operator) return respond(response, 410, replaced.get(id) ?? { code: 1006, reason: 'A conexão expirou.' });
     operator.renew();
     if (path === '/api/station' && method === 'GET') return operator.poll(response);
+    if (path === '/api/station' && method === 'HEAD') return respond(response, 204);
+    if (path === '/api/station/stream' && method === 'GET') return operator.stream(response);
     if (path === '/api/station' && method === 'DELETE') {
       if (request.url === '/api/station?logout=1') {
         operator.emit('message', Buffer.from('{"type":"logout"}'), false);

@@ -33,6 +33,7 @@ async function station(t, stations) {
   const peers = [];
   t.after(async () => {
     for (const peer of peers) peer.terminate();
+    relay.closeAllConnections();
     await new Promise((resolve, reject) => relay.close(error => error ? reject(error) : resolve()));
   });
 
@@ -331,4 +332,85 @@ test('conecta iPhones por HTTP, retoma a sessão e libera o Android para a fila'
   assert.deepEqual(Buffer.from(await jpeg.arrayBuffer()), signedImage);
   assert.equal((await login({ type: 'resume', sessionToken }).then(response => response.json())).code, 4002);
   await request(second.id, 'DELETE');
+});
+
+test('distribui dois Safaris e um Chrome entre três Androids e libera a fila', { timeout: 8000 }, async t => {
+  const service = await station(t);
+  const endpoint = service.url + '/api/station';
+  const androids = [];
+  for (let index = 0; index < 3; index++) {
+    const android = await service.bridge(bridgeToken, `entrada-${index}`);
+    assert.deepEqual(await android.take(), { type: 'operator', connected: false });
+    androids.push(android);
+  }
+
+  async function iphone() {
+    const login = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'authenticate', token: operatorToken }),
+    });
+    assert.equal(login.status, 200);
+    const { id, events } = await login.json();
+    const headers = { Authorization: `Bearer ${id}`, Origin: origin };
+    const stream = await fetch(endpoint + '/stream', { headers, signal: AbortSignal.timeout(6500) });
+    assert.equal(stream.headers.get('content-type'), 'application/octet-stream');
+    const reader = stream.body.getReader();
+    let pending = Buffer.alloc(0);
+    return {
+      events,
+      async take() {
+        for (;;) {
+          if (pending.length >= 4) {
+            const header = pending.readUInt32BE(0);
+            const size = header & 0x7fffffff;
+            if (pending.length >= 4 + size) {
+              const payload = pending.subarray(4, 4 + size);
+              pending = pending.subarray(4 + size);
+              if (size) return header & 0x80000000 ? JSON.parse(payload.toString()) : payload;
+              continue;
+            }
+          }
+          const { done, value } = await reader.read();
+          assert.equal(done, false, 'Recebeu o fim da transmissão antes do quadro');
+          pending = Buffer.concat([pending, value]);
+        }
+      },
+      async close() {
+        assert.equal((await fetch(endpoint + '?logout=1', { method: 'DELETE', headers })).status, 204);
+        await reader.cancel().catch(() => {});
+      },
+    };
+  }
+
+  const first = await iphone();
+  const second = await iphone();
+  const desktop = await service.browser();
+  desktop.send({ type: 'authenticate', token: operatorToken });
+  await acceptedSession(desktop);
+  assert.deepEqual(await desktop.take(), { type: 'bridge', connected: true });
+  for (const phone of [first, second]) {
+    assert.deepEqual(phone.events[1], { type: 'bridge', connected: true });
+  }
+
+  const received = [];
+  for (const [index, phone] of [first, second, desktop].entries()) {
+    const assignment = await androids[index].take();
+    const image = Buffer.from(signedImage);
+    image[2] = index + 1;
+    androids[index].send(screenFrame(assignment.session, image));
+    received.push(phone.take().then(frame => assert.deepEqual(frame, image)));
+  }
+  await Promise.all(received);
+
+  const waiting = await iphone();
+  assert.deepEqual(waiting.events[1], { type: 'queued', position: 1, androids: 3 });
+  await second.close();
+  assert.deepEqual(await waiting.take(), [{ type: 'bridge', connected: true }]);
+  assert.deepEqual(await androids[1].take(), { type: 'operator', connected: false });
+  const assignment = await androids[1].take();
+  androids[1].send(screenFrame(assignment.session));
+  assert.deepEqual(await waiting.take(), screenImage);
+  await first.close();
+  await waiting.close();
 });

@@ -2,6 +2,7 @@ export const OPEN = 1;
 export const CLOSING = 2;
 const CLOSED = 3;
 const path = '/api/station';
+const MAX_SCREEN = 2 * 1024 * 1024;
 
 async function fetchStation(url, options, read) {
   const controller = new AbortController();
@@ -25,6 +26,7 @@ export class HttpStation extends EventTarget {
   bufferedAmount = 0;
   #id;
   #commands = Promise.resolve();
+  #streamController;
 
   constructor(authentication) {
     super();
@@ -50,9 +52,68 @@ export class HttpStation extends EventTarget {
       if (this.readyState === CLOSED) return this.#release();
       this.readyState = OPEN;
       for (const event of events) this.#deliver(event);
+      await this.#listenStream().catch(() => {});
       await this.#listen();
     } catch (error) {
       this.#finish(error.code ?? 1006, error.message);
+    }
+  }
+
+  async #listenStream() {
+    if (this.readyState !== OPEN) return;
+    const controller = new AbortController();
+    this.#streamController = controller;
+    const headers = this.#headers();
+    let timer;
+    let keepAlive;
+    const waitForData = (timeout = 10_000) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), timeout);
+    };
+    try {
+      waitForData(1800);
+      const response = await fetch(`${path}/stream`, { headers, signal: controller.signal, cache: 'no-store' });
+      if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream') return;
+      const reader = response.body?.getReader();
+      if (!reader) return;
+      keepAlive = setInterval(() => {
+        void fetchStation(path, { method: 'HEAD', headers }).catch(() => controller.abort());
+      }, 10_000);
+      const decoder = new TextDecoder();
+      let pending = new Uint8Array();
+      while (this.readyState === OPEN) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        waitForData();
+        let data = value;
+        if (pending.length) {
+          data = new Uint8Array(pending.length + value.length);
+          data.set(pending);
+          data.set(value, pending.length);
+        }
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        let offset = 0;
+        while (data.length - offset >= 4) {
+          const header = view.getUint32(offset);
+          const size = header & 0x7fffffff;
+          if (size > MAX_SCREEN) throw new Error('Imagem acima do limite');
+          const end = offset + 4 + size;
+          if (end > data.length) break;
+          if (size) {
+            const payload = data.subarray(offset + 4, end);
+            if (header & 0x80000000) {
+              for (const event of JSON.parse(decoder.decode(payload))) this.#deliver(event);
+            } else this.#deliver(payload.slice().buffer);
+          }
+          offset = end;
+        }
+        pending = data.subarray(offset);
+      }
+    } finally {
+      clearTimeout(timer);
+      clearInterval(keepAlive);
+      controller.abort();
+      this.#streamController = undefined;
     }
   }
 
@@ -101,6 +162,7 @@ export class HttpStation extends EventTarget {
   #finish(code, reason) {
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
+    this.#streamController?.abort();
     this.dispatchEvent(new CloseEvent('close', { code, reason: code === 1006 ? '' : reason }));
   }
 
