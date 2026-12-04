@@ -54,6 +54,7 @@ let inputInProgress = false;
 let waiting;
 let exiting = false;
 let lastSocketError;
+let lastLaunchAttempt = -Infinity;
 
 function blankCamera() {
   lastFrame = blankFrame;
@@ -95,24 +96,36 @@ async function android(...args) {
   return stdout;
 }
 
-async function appInForeground() {
+async function focusedWindow() {
   const output = (await android('shell', 'dumpsys', 'window')).toString();
-  const focusedWindow = output.split('\n').find(line => line.includes('mCurrentFocus='));
-  return focusedWindow?.includes(` ${appId}/`) ?? false;
+  return output.split('\n').find(line => line.includes('mCurrentFocus=')) ?? '';
+}
+
+function isAppWindow(window) {
+  return window.includes(` ${appId}/`);
 }
 
 async function capture() {
+  const started = performance.now();
   const connection = socket;
   const assignedSession = session;
   let deviceState = 'waiting-device';
   try {
     if (!assignedSession || connection?.readyState !== WebSocket.OPEN || connection.bufferedAmount > 750_000) return;
-    const foreground = await appInForeground();
+    const window = await focusedWindow();
     deviceState = 'waiting-app';
-    if (!foreground) throw new Error('App fora de foco');
+    if (!isAppWindow(window)) {
+      const now = performance.now();
+      if (window.includes(' com.android.launcher3/') && now - lastLaunchAttempt >= 6000
+        && socket === connection && session === assignedSession) {
+        lastLaunchAttempt = now;
+        await android('shell', 'am', 'start', '-n', `${appId}/.MainActivity`);
+      }
+      throw new Error('App fora de foco');
+    }
     const png = await android('exec-out', 'screencap', '-p');
     if (png.length < 24 || png.length > 2 * 1024 * 1024 || png.readUInt32BE(0) !== 0x89504e47) return;
-    if (!(await appInForeground())) throw new Error('App fora de foco');
+    if (!isAppWindow(await focusedWindow())) throw new Error('App fora de foco');
     if (socket !== connection || session !== assignedSession) return;
     captureSize = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
     waiting = undefined;
@@ -128,7 +141,10 @@ async function capture() {
       connection.send(JSON.stringify({ type: deviceState, session: assignedSession }));
     }
   } finally {
-    if (!exiting) captureTimer = setTimeout(capture, waiting ? 750 : 240);
+    if (!exiting) {
+      const delay = assignedSession && !waiting ? Math.max(35, 220 - (performance.now() - started)) : 250;
+      captureTimer = setTimeout(capture, waiting ? 750 : delay);
+    }
   }
 }
 let captureTimer = setTimeout(capture, 0);
@@ -139,7 +155,7 @@ async function input(message) {
   if (inputInProgress || !assignedSession || !size) return;
   inputInProgress = true;
   try {
-    if (await appInForeground() && session === assignedSession) {
+    if (isAppWindow(await focusedWindow()) && session === assignedSession) {
       await android('shell', 'input', ...androidInputArgs(message, size));
     }
   } catch {

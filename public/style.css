@@ -170,6 +170,7 @@ button:focus-visible, input:focus-visible {
 .device-icon .icon { inline-size: 26px; block-size: 26px; }
 .stage-state h2 { font-size: 1.18rem; letter-spacing: -.022em; line-height: 1.35; }
 .stage-state p { margin-top: 8px; color: #becdc3; font-size: .91rem; line-height: 1.55; }
+.stage-state button { margin-top: 18px; }
 .android { min-width: 0; max-width: 100%; }
 #screen {
   display: block;

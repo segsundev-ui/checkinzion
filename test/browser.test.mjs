@@ -20,10 +20,12 @@ async function waitUntil(action, label) {
   throw new Error(label);
 }
 
-test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
+const browserTest = {
   skip: chromeBinary ? false : 'Defina CHECKIN_CHROME_BIN para testar com uma câmera simulada no Chrome',
   timeout: 30_000,
-}, async t => {
+};
+
+async function simulateBrowser(t, iphone) {
   const profile = await mkdtemp(join(tmpdir(), 'checkin-browser-test-'));
   const url = 'http://127.0.0.1:18482';
   const operatorToken = 'N4t4L7';
@@ -100,8 +102,19 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
   });
+  if (iphone) {
+    await cdp('Emulation.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'globalThis.WebSocket = class { constructor() { throw new Error("WebSocket indisponível"); } };',
+    });
+  }
   await cdp('Page.navigate', { url });
-  await waitUntil(() => evaluate('Boolean(document.querySelector("#connect"))'), 'A página não abriu');
+  await waitUntil(
+    () => evaluate('document.readyState === "complete" && Boolean(document.querySelector("#connect"))'),
+    'A página não abriu',
+  );
   assert.equal(await evaluate('document.title'), 'Check-in do Festival');
   assert.ok(await evaluate(`(() => {
     const card = document.querySelector('.login-card').getBoundingClientRect();
@@ -127,7 +140,7 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
   assert.equal(await evaluate('document.querySelector("#preview").srcObject.active'), true);
   await evaluate('document.querySelector("#stop").click()');
   await waitUntil(
-    () => messages.some(message => message.type === 'camera' && message.active === false),
+    () => messages.filter(message => message.type === 'camera').at(-1)?.active === false,
     'A parada da câmera não chegou à ponte',
   );
   assert.equal(await evaluate('document.querySelector("#preview").srcObject'), null);
@@ -141,4 +154,7 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
   await evaluate('document.querySelector("#disconnect").click()');
   await waitUntil(() => evaluate('!document.querySelector("#login").hidden'), 'O botão Sair não encerrou a sessão');
   assert.equal(await evaluate('sessionStorage.getItem("checkin-festival-session")'), null);
-});
+}
+
+test('exibe a tela e envia a câmera simulada via WebSocket no Chrome', browserTest, t => simulateBrowser(t, false));
+test('exibe a tela e envia a câmera simulada por HTTP no perfil de iPhone', browserTest, t => simulateBrowser(t, true));

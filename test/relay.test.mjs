@@ -269,3 +269,64 @@ test('espelha um Android no modo tela e valida os comandos de controle', async t
   phone.send({ type: 'text', text: 'ABC 123' });
   assert.deepEqual(await android.take(), { type: 'text', text: 'ABC 123' });
 });
+
+test('conecta iPhones por HTTP, retoma a sessão e libera o Android para a fila', { timeout: 12_000 }, async t => {
+  const service = await station(t);
+  const android = await service.bridge();
+  await android.take();
+  const endpoint = service.url + '/api/station';
+  const code = { type: 'authenticate', token: operatorToken };
+  function login(body, source = origin) {
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: { Origin: source, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+  function request(id, method = 'GET', suffix = '', content) {
+    const headers = { Authorization: `Bearer ${id}`, Origin: origin };
+    if (content) headers['Content-Type'] = Buffer.isBuffer(content) ? 'image/jpeg' : 'application/json';
+    return fetch(endpoint + suffix, { method, headers, body: content && (Buffer.isBuffer(content) ? content : JSON.stringify(content)) });
+  }
+  assert.equal((await login(code, 'https://outro.example')).status, 403);
+  assert.equal((await login({ ...code, token: bridgeToken })).status, 401);
+  assert.equal((await request('invalido')).status, 410);
+
+  const first = await login(code).then(response => response.json());
+  const sessionToken = first.events[0].sessionToken;
+  assert.equal(first.events[0].type, 'authenticated');
+  assert.deepEqual(first.events[1], { type: 'bridge', connected: true });
+  const assignment = await android.take();
+  const screen = request(first.id);
+  android.send(screenFrame(assignment.session));
+  const frame = await screen;
+  assert.equal(frame.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await frame.arrayBuffer()), screenImage);
+  assert.equal((await request(first.id, 'POST', '/input', { type: 'camera', active: true })).status, 204);
+  assert.deepEqual(await android.take(), { type: 'camera', active: true });
+  assert.equal((await request(first.id, 'POST', '/input', signedImage)).status, 204);
+  assert.deepEqual(await android.take(), signedImage);
+
+  const replacement = await login({ type: 'resume', sessionToken }).then(response => response.json());
+  assert.equal(replacement.events[0].sessionToken, sessionToken);
+  assert.equal((await request(first.id).then(response => response.json())).code, 4001);
+  assert.deepEqual(await android.take(), { type: 'operator', connected: false });
+  const assignmentAfterResume = await android.take();
+  assert.equal(assignmentAfterResume.connected, true);
+  assert.equal((await request(replacement.id, 'POST', '/input', { type: 'tap', x: 0.5, y: 0.3 })).status, 204);
+  assert.deepEqual(await android.take(), { type: 'tap', x: 0.5, y: 0.3 });
+
+  const second = await login(code).then(response => response.json());
+  assert.deepEqual(second.events[1], { type: 'queued', position: 1, androids: 1 });
+  assert.equal((await request(replacement.id, 'DELETE', '?logout=1')).status, 204);
+  assert.deepEqual(await request(second.id).then(response => response.json()), [{ type: 'bridge', connected: true }]);
+  assert.deepEqual(await android.take(), { type: 'operator', connected: false });
+  const secondAssignment = await android.take();
+  const secondScreen = request(second.id);
+  android.send({ type: 'waiting-app', session: assignmentAfterResume.session });
+  android.send(screenFrame(assignmentAfterResume.session));
+  android.send(screenFrame(secondAssignment.session));
+  assert.deepEqual(Buffer.from(await (await secondScreen).arrayBuffer()), screenImage);
+  assert.equal((await login({ type: 'resume', sessionToken }).then(response => response.json())).code, 4002);
+  await request(second.id, 'DELETE');
+});

@@ -1,3 +1,5 @@
+import { CLOSING, HttpStation, OPEN, prefersHttpStation } from './station-transport.js';
+
 const byId = id => document.getElementById(id);
 const login = byId('login');
 const loginView = byId('login-view');
@@ -15,6 +17,7 @@ const keyboardButton = byId('open-keyboard');
 const preview = byId('preview');
 const android = byId('android');
 const screen = byId('screen');
+const retry = byId('retry');
 const canvas = document.createElement('canvas');
 const drawing = canvas.getContext('2d', { alpha: false });
 canvas.width = 1280;
@@ -29,9 +32,13 @@ let stream;
 let timer;
 let screenUrl;
 let screenTimer;
+let loadingUrl;
+let nextFrame;
 let gesture;
 let resumeToken;
 let reconnectTimer;
+let reconnectAttempts = 0;
+let useHttp = prefersHttpStation();
 let leavingPage = false;
 const sessionKey = 'checkin-festival-session';
 try { resumeToken = sessionStorage.getItem(sessionKey); } catch {}
@@ -55,7 +62,7 @@ function showCode(visible) {
 toggleCode.addEventListener('click', () => showCode(code.type === 'password'));
 
 function send(message) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  if (socket?.readyState === OPEN) socket.send(JSON.stringify(message));
 }
 
 function updateCameraButtons() {
@@ -65,6 +72,7 @@ function updateCameraButtons() {
 }
 
 function setStage(title, detail, live = false) {
+  retry.hidden = true;
   byId('stage-badge').dataset.state = live ? 'live' : 'waiting';
   byId('badge-text').textContent = title;
   byId('stage-state').hidden = live;
@@ -85,13 +93,14 @@ function toggleKeyboard(open) {
 }
 
 function stopCamera() {
+  const wasStreaming = Boolean(stream);
   clearTimeout(timer);
   for (const track of stream?.getTracks() ?? []) track.stop();
   stream = undefined;
   preview.srcObject = null;
   preview.hidden = true;
   controlStatus.textContent = '';
-  send({ type: 'camera', active: false });
+  if (wasStreaming) send({ type: 'camera', active: false });
   updateCameraButtons();
 }
 
@@ -104,6 +113,9 @@ function clearScreen() {
   screen.removeAttribute('src');
   if (screenUrl) URL.revokeObjectURL(screenUrl);
   screenUrl = undefined;
+  if (loadingUrl) URL.revokeObjectURL(loadingUrl);
+  loadingUrl = undefined;
+  nextFrame = undefined;
   updateCameraButtons();
 }
 
@@ -116,41 +128,94 @@ function setBridge(connected, camera = false) {
   else setStage('Aguardando Android', 'A tela do aplicativo aparece assim que o emulador se conectar.');
 }
 
-function openConnection(message) {
+function displayFrame(frame) {
+  if (loadingUrl) {
+    nextFrame = frame;
+    return;
+  }
+  const url = URL.createObjectURL(frame.type === 'image/png' ? frame : new Blob([frame], { type: 'image/png' }));
+  loadingUrl = url;
+  function complete() {
+    loadingUrl = undefined;
+    const pending = nextFrame;
+    nextFrame = undefined;
+    if (pending) displayFrame(pending);
+  }
+  const image = new Image();
+  image.onload = () => {
+    if (loadingUrl !== url) return;
+    const previousUrl = screenUrl;
+    screenUrl = url;
+    screen.src = url;
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    if (android.hidden) {
+      android.hidden = false;
+      controls.hidden = false;
+      setStage('Ao vivo', '', true);
+      updateCameraButtons();
+    }
+    clearTimeout(screenTimer);
+    screenTimer = setTimeout(() => {
+      stopCamera();
+      clearScreen();
+      setStage('Aguardando imagem', 'A tela volta quando o Android voltar a enviar imagens.');
+    }, 6000);
+    complete();
+  };
+  image.onerror = () => {
+    if (loadingUrl !== url) return;
+    URL.revokeObjectURL(url);
+    complete();
+  };
+  image.src = url;
+}
+
+function showLogin(message = '') {
+  login.hidden = false;
+  loginView.hidden = false;
+  stationView.hidden = true;
+  connect.disabled = false;
+  setLoginStatus(message);
+}
+
+function openConnection(authentication) {
   clearTimeout(reconnectTimer);
   connect.disabled = true;
   setLoginStatus('Conectando…', true);
   const url = new URL('/station', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const connection = new WebSocket(url);
+  const http = useHttp;
+  let connection;
+  try {
+    connection = http ? new HttpStation(authentication) : new WebSocket(url);
+  } catch (error) {
+    if (http) throw error;
+    useHttp = true;
+    return openConnection(authentication);
+  }
   socket = connection;
-  connection.addEventListener('open', () => {
-    if (socket === connection) send(message);
-    message = undefined;
+  let healthyTimer;
+  const handshake = http ? undefined : setTimeout(() => {
+    handleClose({ code: 1006 });
+    connection.close();
+  }, 5000);
+  if (!http) connection.addEventListener('open', () => {
+    if (socket === connection) send(authentication);
   }, { once: true });
   connection.addEventListener('message', ({ data }) => {
     if (socket !== connection) return;
     if (data instanceof Blob) {
-      const previousUrl = screenUrl;
-      screenUrl = URL.createObjectURL(new Blob([data], { type: 'image/png' }));
-      screen.src = screenUrl;
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-      if (android.hidden) {
-        android.hidden = false;
-        controls.hidden = false;
-        setStage('Ao vivo', '', true);
-        updateCameraButtons();
+      if (bridgeOnline) {
+        reconnectAttempts = 0;
+        displayFrame(data);
       }
-      clearTimeout(screenTimer);
-      screenTimer = setTimeout(() => {
-        stopCamera();
-        clearScreen();
-        setStage('Aguardando imagem', 'A tela volta quando o Android voltar a enviar imagens.');
-      }, 6000);
       return;
     }
-    const message = JSON.parse(data);
+    const message = http ? data : JSON.parse(data);
     if (message.type === 'authenticated') {
+      clearTimeout(handshake);
+      authentication = undefined;
+      healthyTimer = setTimeout(() => { reconnectAttempts = 0; }, 10_000);
       rememberSession(message.sessionToken);
       code.value = '';
       showCode(false);
@@ -178,30 +243,46 @@ function openConnection(message) {
       setStage('Iniciando Android', 'A ponte está conectada. Aguarde o emulador ficar pronto.');
     }
   });
-  connection.addEventListener('close', event => {
+  function handleClose(event) {
     if (socket !== connection) return;
+    clearTimeout(handshake);
+    clearTimeout(healthyTimer);
     socket = undefined;
     setBridge(false);
+    if (leavingPage) return;
+    if (!http && event.code === 1006) {
+      useHttp = true;
+      if (authentication && !document.hidden) return openConnection(authentication);
+    }
     if (event.code === 4001 || event.code === 4002) rememberSession(undefined);
-    if (resumeToken && !leavingPage) {
+    if (resumeToken && [1001, 1006, 1011, 1012].includes(event.code)) {
+      if (reconnectAttempts >= 4) {
+        if (stationView.hidden) return showLogin('Conexão interrompida. Tente conectar novamente.');
+        setStage('Conexão interrompida', 'Toque em Reconectar para retomar a sessão.');
+        retry.hidden = false;
+        return;
+      }
       setLoginStatus('Reconectando…', true);
       setStage('Reconectando', 'A sessão será retomada quando a conexão voltar.');
-      reconnectTimer = setTimeout(restoreSession, 3000);
+      reconnectTimer = setTimeout(restoreSession, 1000 * 2 ** reconnectAttempts++);
       return;
     }
-    login.hidden = false;
-    loginView.hidden = false;
-    stationView.hidden = true;
-    connect.disabled = false;
-    setLoginStatus(event.reason || (event.code === 1000 ? '' : 'Conexão encerrada. Conecte novamente para continuar.'));
-  });
+    showLogin(event.reason || (event.code === 1000 ? '' : 'Conexão encerrada. Tente conectar novamente.'));
+  }
+  connection.addEventListener('close', handleClose);
 }
 
 function restoreSession() {
-  if (resumeToken && !leavingPage && !document.hidden && !socket) {
+  if (resumeToken && !leavingPage && !document.hidden && !socket && retry.hidden) {
     openConnection({ type: 'resume', sessionToken: resumeToken });
   }
 }
+
+retry.addEventListener('click', () => {
+  reconnectAttempts = 0;
+  setStage('Reconectando', 'Recuperando sua sessão.');
+  restoreSession();
+});
 
 login.addEventListener('submit', event => {
   event.preventDefault();
@@ -210,6 +291,7 @@ login.addEventListener('submit', event => {
     setLoginStatus('Digite um código com pelo menos seis caracteres.');
     return;
   }
+  reconnectAttempts = 0;
   openConnection({ type: 'authenticate', token });
 });
 
@@ -217,7 +299,7 @@ function sendFrame(source) {
   if (stream !== source) return;
   const width = preview.videoWidth;
   const height = preview.videoHeight;
-  if (!width || !height || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 350_000) {
+  if (!width || !height || socket?.readyState !== OPEN || socket.bufferedAmount > 350_000) {
     timer = setTimeout(() => sendFrame(source), 130);
     return;
   }
@@ -229,7 +311,7 @@ function sendFrame(source) {
     fittedWidth, fittedHeight);
   canvas.toBlob(frame => {
     if (stream !== source) return;
-    if (frame?.size <= 512 * 1024 && socket?.readyState === WebSocket.OPEN) socket.send(frame);
+    if (frame?.size <= 512 * 1024 && socket?.readyState === OPEN) socket.send(frame);
     timer = setTimeout(() => sendFrame(source), 120);
   }, 'image/jpeg', .75);
 }
@@ -313,14 +395,11 @@ byId('disconnect').addEventListener('click', () => {
   rememberSession(undefined);
   clearTimeout(reconnectTimer);
   stopCamera();
-  if (socket?.readyState === WebSocket.OPEN) send({ type: 'logout' });
+  if (socket instanceof HttpStation) socket.close(true);
+  else if (socket?.readyState === OPEN) send({ type: 'logout' });
   else {
     socket?.close();
-    login.hidden = false;
-    loginView.hidden = false;
-    stationView.hidden = true;
-    connect.disabled = false;
-    setLoginStatus('');
+    showLogin();
   }
 });
 document.addEventListener('visibilitychange', () => {
@@ -336,7 +415,7 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', event => {
   if (event.persisted) {
     leavingPage = false;
-    if (socket?.readyState >= WebSocket.CLOSING) socket = undefined;
+    if (socket?.readyState >= CLOSING) socket = undefined;
     restoreSession();
   }
 });

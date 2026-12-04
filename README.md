@@ -3,7 +3,7 @@
 O [Android Emulator](https://developer.android.com/studio/run/emulator) executa o APK original do **Multi Autoatendimento 2026.11.27**. O site mostra a tela do APK, encaminha os toques e entrega a imagem da câmera do iPhone. O APK faz a leitura da pulseira e aplica o fluxo da empresa.
 
 ```text
-iPhone (Safari/PWA) ←→ Render Web Service (HTTPS/WSS) ←→ ponte Linux (WSS)
+iPhone (Safari/PWA) ←→ Render Web Service (HTTPS) ←→ ponte Android (WSS)
                                                             ↓ câmera virtual
                                                      Android + APK original
 ```
@@ -21,7 +21,7 @@ npm test
 
 Os testes usam Androids e celulares simulados para verificar dez conexões simultâneas, fila, reconexão, isolamento das telas, envio de imagens, toques e limite de tentativas de código. As simulações usam dados locais.
 
-Para incluir a simulação de câmera no Chrome em uma janela com dimensões de iPhone, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. Essa simulação verifica a captura de JPEG no navegador. Use um iPhone físico para validar o Safari.
+Para testar a tela e a câmera simulada no Chrome, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. Os testes usam WebSocket no perfil de desktop e consultas HTTP no perfil de iPhone, com WebSocket desativado. Use um iPhone físico para validar o Safari.
 
 ## GitHub e Render
 

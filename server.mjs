@@ -5,10 +5,12 @@ import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { isAndroidControl } from './android-controls.mjs';
+import { createHttpStation } from './http-station.mjs';
 
 const files = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
+  ['/station-transport.js', 'station-transport.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json'],
   ['/icon.png', 'icon.png', 'image/png'],
@@ -131,14 +133,108 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
     }
   }
 
+  function attachOperator(connection, address) {
+    let operator;
+    const authTimeout = setTimeout(() => connection.close(1008), 5000).unref();
+    connection.on('close', () => {
+      clearTimeout(authTimeout);
+      if (!operator) return;
+      if (operator.access.socket === connection) operator.access.socket = undefined;
+      if (operator.slot) {
+        operator.slot.operator = undefined;
+        operator.slot.cameraOn = false;
+        send(operator.slot.socket, { type: 'operator', connected: false });
+      } else {
+        operator.pool.waiting = operator.pool.waiting.filter(waiting => waiting !== operator);
+      }
+      dispatch(operator.pool);
+    });
+    connection.on('message', (data, binary) => {
+      const message = binary ? null : json(data);
+      if (!operator) {
+        const now = Date.now();
+        let access;
+        let pool;
+        if (message?.type === 'resume') {
+          access = accessSessions.get(message.sessionToken);
+          if (!access || access.expiresAt <= now) return connection.close(4002, 'Sessão expirada. Digite o código de acesso.');
+          pool = access.pool;
+        } else {
+          if (now >= authWindowEnd) {
+            authWindowEnd = now + AUTH_WINDOW;
+            failedLogins = 0;
+            failedByAddress.clear();
+          }
+          const failures = failedByAddress.get(address) ?? 0;
+          if (failedLogins >= 120 || failures >= 10) {
+            return connection.close(1008, 'Muitas tentativas. Aguarde um minuto.');
+          }
+          pool = message?.type === 'authenticate' && pools.find(group => matches(group.secret, message.token));
+          if (!pool) {
+            failedLogins++;
+            failedByAddress.set(address, failures + 1);
+            return connection.close(1008, 'Código inválido');
+          }
+        }
+        if (pool.waiting.length >= MAX_WAITING_OPERATORS) return connection.close(1013, 'Fila cheia. Tente novamente em instantes.');
+        access ??= issueSession(pool, now);
+        if (!access) return connection.close(1013, 'Limite de sessões atingido. Tente novamente em instantes.');
+        clearTimeout(authTimeout);
+        access.socket?.close(4001, 'Sessão retomada em outra aba.');
+        access.socket = connection;
+        operator = { socket: connection, pool, access };
+        pool.waiting.push(operator);
+        send(connection, { type: 'authenticated', sessionToken: access.id });
+        dispatch(pool);
+        return;
+      }
+      if (message?.type === 'logout') {
+        if (operator.access.socket === connection) accessSessions.delete(operator.access.id);
+        return connection.close(1000);
+      }
+      if (operator.access.socket !== connection) return;
+      const station = operator.slot;
+      if (!station) return;
+      if (binary) {
+        if (!station.cameraOn || data.length > MAX_JPEG || data.length < 4) return;
+        if (data[0] !== 0xff || data[1] !== 0xd8 || data.at(-2) !== 0xff || data.at(-1) !== 0xd9) return;
+        const now = performance.now();
+        if (now - station.lastFrame < 70) return;
+        station.lastFrame = now;
+        send(station.socket, data, true);
+        return;
+      }
+      if (message?.type === 'camera' && typeof message.active === 'boolean') {
+        if (!station.camera) return;
+        station.cameraOn = message.active;
+        return send(station.socket, { type: 'camera', active: station.cameraOn });
+      }
+      if (isAndroidControl(message)) send(station.socket, message);
+    });
+  }
+
+  function requestAddress(request) {
+    const edgeAddress = request.headers['cf-connecting-ip'];
+    return process.env.RENDER === 'true' && typeof edgeAddress === 'string' && isIP(edgeAddress)
+      ? edgeAddress : request.socket.remoteAddress;
+  }
+
+  const httpStation = createHttpStation(appOrigin, attachOperator, MAX_JPEG);
   const server = createServer((request, response) => {
     const path = request.url?.split('?')[0];
     const asset = assets.get(path);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Referrer-Policy', 'same-origin');
     response.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
     response.setHeader('Content-Security-Policy', `default-src 'self'; connect-src 'self' ${socketOrigin}; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+    if (path === '/api/station' || path === '/api/station/input') {
+      void httpStation(request, response, path, requestAddress(request)).catch(() => {
+        if (!response.destroyed && !response.headersSent) response.writeHead(500).end();
+        else if (!response.destroyed) response.end();
+      });
+      return;
+    }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return response.writeHead(405).end();
     }
@@ -167,15 +263,6 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
     }
 
     wss.handleUpgrade(request, socket, head, (connection) => {
-      const edgeAddress = request.headers['cf-connecting-ip'];
-      const address = process.env.RENDER === 'true' && typeof edgeAddress === 'string' && isIP(edgeAddress)
-        ? edgeAddress : request.socket.remoteAddress;
-      const slot = fromWorker ? {
-        socket: connection,
-        pool: credential.pool,
-        camera: route.searchParams.get('camera') !== '0',
-      } : undefined;
-      let operator;
       let alive = true;
       connection.on('error', () => connection.terminate());
       connection.on('pong', () => { alive = true; });
@@ -184,114 +271,44 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
         alive = false;
         connection.ping();
       }, 15_000);
-      const authTimeout = fromWorker ? null : setTimeout(() => connection.close(1008), 5000);
+      connection.on('close', () => clearInterval(keepAlive));
+      if (!fromWorker) {
+        attachOperator(connection, requestAddress(request));
+        return;
+      }
+
+      const slot = {
+        socket: connection,
+        pool: credential.pool,
+        camera: route.searchParams.get('camera') !== '0',
+      };
       connection.on('close', () => {
-        clearInterval(keepAlive);
-        clearTimeout(authTimeout);
-        if (slot) {
-          connectedBridges.delete(stationId);
-          if (slot.operator) {
-            slot.operator.slot = undefined;
-            slot.pool.waiting.unshift(slot.operator);
-            send(slot.operator.socket, { type: 'bridge', connected: false });
-            slot.operator = undefined;
-          }
-          dispatch(slot.pool);
+        connectedBridges.delete(stationId);
+        if (slot.operator) {
+          slot.operator.slot = undefined;
+          slot.pool.waiting.unshift(slot.operator);
+          send(slot.operator.socket, { type: 'bridge', connected: false });
+          slot.operator = undefined;
         }
-        if (operator) {
-          if (operator.access.socket === connection) operator.access.socket = undefined;
-          if (operator.slot) {
-            operator.slot.operator = undefined;
-            operator.slot.cameraOn = false;
-            send(operator.slot.socket, { type: 'operator', connected: false });
-          } else {
-            operator.pool.waiting = operator.pool.waiting.filter(waiting => waiting !== operator);
-          }
-          dispatch(operator.pool);
-        }
+        dispatch(slot.pool);
       });
 
-      if (slot) {
-        connectedBridges.set(stationId, slot);
-        dispatch(slot.pool);
-        if (!slot.operator) send(connection, { type: 'operator', connected: false });
-      }
+      connectedBridges.set(stationId, slot);
+      dispatch(slot.pool);
+      if (!slot.operator) send(connection, { type: 'operator', connected: false });
       connection.on('message', (data, binary) => {
-        if (slot) {
-          if (!slot.operator) return;
-          if (binary) {
-            if (data.length < SESSION_HEADER + PNG.length || data.readUInt32BE(0) !== slot.session) return;
-            const png = data.subarray(SESSION_HEADER);
-            if (png.subarray(0, PNG.length).equals(PNG)) send(slot.operator.socket, png, true);
-          } else {
-            const message = json(data);
-            if (['waiting-app', 'waiting-device'].includes(message?.type) && message.session === slot.session) {
-              slot.cameraOn = false;
-              send(slot.operator.socket, { type: message.type });
-            }
-          }
-          return;
-        }
-        const message = binary ? null : json(data);
-        if (!operator) {
-          const now = Date.now();
-          let access;
-          let pool;
-          if (message?.type === 'resume') {
-            access = accessSessions.get(message.sessionToken);
-            if (!access || access.expiresAt <= now) return connection.close(4002, 'Sessão expirada. Digite o código de acesso.');
-            pool = access.pool;
-          } else {
-            if (now >= authWindowEnd) {
-              authWindowEnd = now + AUTH_WINDOW;
-              failedLogins = 0;
-              failedByAddress.clear();
-            }
-            const failures = failedByAddress.get(address) ?? 0;
-            if (failedLogins >= 120 || failures >= 10) {
-              return connection.close(1008, 'Muitas tentativas. Aguarde um minuto.');
-            }
-            pool = message?.type === 'authenticate' && pools.find(group => matches(group.secret, message.token));
-            if (!pool) {
-              failedLogins++;
-              failedByAddress.set(address, failures + 1);
-              return connection.close(1008, 'Código inválido');
-            }
-          }
-          if (pool.waiting.length >= MAX_WAITING_OPERATORS) return connection.close(1013, 'Fila cheia. Tente novamente em instantes.');
-          access ??= issueSession(pool, now);
-          if (!access) return connection.close(1013, 'Limite de sessões atingido. Tente novamente em instantes.');
-          clearTimeout(authTimeout);
-          access.socket?.close(4001, 'Sessão retomada em outra aba.');
-          access.socket = connection;
-          operator = { socket: connection, pool, access };
-          pool.waiting.push(operator);
-          send(connection, { type: 'authenticated', sessionToken: access.id });
-          dispatch(pool);
-          return;
-        }
-        if (message?.type === 'logout') {
-          if (operator.access.socket === connection) accessSessions.delete(operator.access.id);
-          return connection.close(1000);
-        }
-        if (operator.access.socket !== connection) return;
-        const station = operator.slot;
-        if (!station) return;
+        if (!slot.operator) return;
         if (binary) {
-          if (!station.cameraOn || data.length > MAX_JPEG || data.length < 4) return;
-          if (data[0] !== 0xff || data[1] !== 0xd8 || data.at(-2) !== 0xff || data.at(-1) !== 0xd9) return;
-          const now = performance.now();
-          if (now - station.lastFrame < 70) return;
-          station.lastFrame = now;
-          send(station.socket, data, true);
+          if (data.length < SESSION_HEADER + PNG.length || data.readUInt32BE(0) !== slot.session) return;
+          const png = data.subarray(SESSION_HEADER);
+          if (png.subarray(0, PNG.length).equals(PNG)) send(slot.operator.socket, png, true);
           return;
         }
-        if (message?.type === 'camera' && typeof message.active === 'boolean') {
-          if (!station.camera) return;
-          station.cameraOn = message.active;
-          return send(station.socket, { type: 'camera', active: station.cameraOn });
+        const message = json(data);
+        if (['waiting-app', 'waiting-device'].includes(message?.type) && message.session === slot.session) {
+          slot.cameraOn = false;
+          send(slot.operator.socket, { type: message.type });
         }
-        if (isAndroidControl(message)) send(station.socket, message);
       });
     });
   });
