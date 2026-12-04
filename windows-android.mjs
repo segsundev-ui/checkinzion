@@ -72,7 +72,7 @@ async function runAndroid() {
   const { stdout: devices } = await execute(adbBin, ['devices']);
   if (devices.split(/\r?\n/).some(line => line.split(/\s+/)[0] === serial)) {
     const { stdout } = await android('emu', 'avd', 'name');
-    if (stdout.split(/\r?\n/)[0] !== avdName) throw new Error(`A porta ${port} pertence a outro Android.`);
+    if (stdout.split('\n')[0].trim() !== avdName) throw new Error(`A porta ${port} pertence a outro Android.`);
   } else {
     const stdout = await open(join(logs, `${stationId}.log`), 'w');
     const stderr = await open(join(logs, `${stationId}-error.log`), 'w');
