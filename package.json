@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.mjs",
     "bridge": "node bridge.mjs",
+    "android:windows": "node windows-android.mjs",
     "test": "node --test"
   },
   "dependencies": { "ws": "8.23.1" }

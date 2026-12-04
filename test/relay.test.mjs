@@ -56,8 +56,8 @@ async function station(t, stations) {
   return {
     url,
     browser: (source = origin) => connect('/station', { Origin: source }),
-    bridge: (token = bridgeToken, id = 'festival') =>
-      connect(`/bridge?station=${id}`, { Authorization: `Bearer ${token}` }),
+    bridge: (token = bridgeToken, id = 'festival', camera = true) =>
+      connect(`/bridge?station=${id}&camera=${camera ? 1 : 0}`, { Authorization: `Bearer ${token}` }),
   };
 }
 
@@ -243,4 +243,29 @@ test('retoma a sessão sem o código e invalida a sessão ao sair', async t => {
   const signedOut = await service.browser();
   signedOut.send({ type: 'resume', sessionToken });
   assert.equal((await once(signedOut.peer, 'close'))[0], 4002);
+});
+
+test('espelha um Android no modo tela e valida os comandos de controle', async t => {
+  const service = await station(t);
+  const android = await service.bridge(bridgeToken, 'windows', false);
+  await android.take();
+  const phone = await service.browser();
+  phone.send({ type: 'authenticate', token: operatorToken });
+  await acceptedSession(phone);
+  assert.deepEqual(await phone.take(), { type: 'bridge', connected: true, camera: false });
+  const assignment = await android.take();
+  android.send({ type: 'waiting-device', session: assignment.session });
+  assert.deepEqual(await phone.take(), { type: 'waiting-device' });
+  android.send(screenFrame(assignment.session));
+  assert.deepEqual(await phone.take(), screenImage);
+
+  phone.send({ type: 'camera', active: true });
+  phone.send(signedImage);
+  phone.send({ type: 'text', text: 'a;invalid' });
+  phone.send({ type: 'swipe', x: 0.4, y: 0.7, toX: 0.4, toY: 0.2, duration: 320 });
+  assert.deepEqual(await android.take(), { type: 'swipe', x: 0.4, y: 0.7, toX: 0.4, toY: 0.2, duration: 320 });
+  phone.send({ type: 'key', key: 'enter' });
+  assert.deepEqual(await android.take(), { type: 'key', key: 'enter' });
+  phone.send({ type: 'text', text: 'ABC 123' });
+  assert.deepEqual(await android.take(), { type: 'text', text: 'ABC 123' });
 });

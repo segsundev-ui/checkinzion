@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { isAndroidControl } from './android-controls.mjs';
 
 const files = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
@@ -120,7 +121,9 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
       slot.session = nextSession;
       slot.cameraOn = false;
       slot.lastFrame = -Infinity;
-      send(operator.socket, { type: 'bridge', connected: true });
+      send(operator.socket, slot.camera
+        ? { type: 'bridge', connected: true }
+        : { type: 'bridge', connected: true, camera: false });
       send(slot.socket, { type: 'operator', connected: true, session: slot.session });
     }
     for (const [index, operator] of pool.waiting.entries()) {
@@ -167,7 +170,11 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
       const edgeAddress = request.headers['cf-connecting-ip'];
       const address = process.env.RENDER === 'true' && typeof edgeAddress === 'string' && isIP(edgeAddress)
         ? edgeAddress : request.socket.remoteAddress;
-      const slot = fromWorker ? { socket: connection, pool: credential.pool } : undefined;
+      const slot = fromWorker ? {
+        socket: connection,
+        pool: credential.pool,
+        camera: route.searchParams.get('camera') !== '0',
+      } : undefined;
       let operator;
       let alive = true;
       connection.on('error', () => connection.terminate());
@@ -218,9 +225,9 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
             if (png.subarray(0, PNG.length).equals(PNG)) send(slot.operator.socket, png, true);
           } else {
             const message = json(data);
-            if (message?.type === 'waiting-app' && message.session === slot.session) {
+            if (['waiting-app', 'waiting-device'].includes(message?.type) && message.session === slot.session) {
               slot.cameraOn = false;
-              send(slot.operator.socket, { type: 'waiting-app' });
+              send(slot.operator.socket, { type: message.type });
             }
           }
           return;
@@ -280,13 +287,11 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
           return;
         }
         if (message?.type === 'camera' && typeof message.active === 'boolean') {
+          if (!station.camera) return;
           station.cameraOn = message.active;
           return send(station.socket, { type: 'camera', active: station.cameraOn });
         }
-        if (message?.type === 'tap' && [message.x, message.y]
-          .every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
-          send(station.socket, { type: 'tap', x: message.x, y: message.y });
-        }
+        if (isAndroidControl(message)) send(station.socket, message);
       });
     });
   });

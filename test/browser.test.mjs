@@ -103,8 +103,15 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
   await cdp('Page.navigate', { url });
   await waitUntil(() => evaluate('Boolean(document.querySelector("#connect"))'), 'A página não abriu');
   assert.equal(await evaluate('document.title'), 'Check-in do Festival');
+  assert.ok(await evaluate(`(() => {
+    const card = document.querySelector('.login-card').getBoundingClientRect();
+    return Math.abs((card.left + card.right) / 2 - innerWidth / 2) < 2
+      && Math.abs((card.top + card.bottom) / 2 - innerHeight / 2) < 2;
+  })()`));
+  assert.equal(await evaluate('document.querySelector("#start").hidden'), true);
   await evaluate('document.querySelector("#toggle-code").click()');
   assert.equal(await evaluate('document.querySelector("#code").type'), 'text');
+  assert.equal(await evaluate('document.querySelector("#toggle-code").getAttribute("aria-label")'), 'Ocultar código');
   await evaluate('document.querySelector("#toggle-code").click()');
   assert.equal(await evaluate('document.querySelector("#code").type'), 'password');
   await evaluate(`document.querySelector("#code").value = ${JSON.stringify(operatorToken)};
@@ -113,6 +120,7 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
     () => evaluate('!document.querySelector("#start").disabled && document.querySelector("#screen").naturalWidth === 512'),
     'A tela simulada do Android não apareceu',
   );
+  assert.equal(await evaluate('document.querySelector("#badge-text").textContent'), 'Ao vivo');
   await evaluate('document.querySelector("#start").click()');
   await waitUntil(() => frames.length >= 3, 'A câmera simulada não enviou quadros');
   assert.ok(frames.every(frame => frame[0] === 255 && frame[1] === 216 && frame.at(-1) === 217));

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#15382f">
+  <meta name="theme-color" content="#f5f7f4">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon.png">
@@ -12,34 +12,98 @@
   <title>Check-in do Festival</title>
 </head>
 <body>
-  <header>
-    <p>Festival de Natal</p>
-    <h1>Check-in</h1>
-  </header>
   <main>
-    <form id="login">
-      <label for="code">Código de acesso</label>
-      <div class="code-field">
-        <input id="code" type="password" required minlength="6" maxlength="128" autocapitalize="off" spellcheck="false">
-        <button id="toggle-code" class="secondary" type="button" aria-controls="code" aria-pressed="false">
-          <span aria-hidden="true">👁</span>
-          <span id="toggle-label">Mostrar</span>
+    <section id="login-view" class="login-view" aria-labelledby="login-title">
+      <div class="login-card">
+        <img class="login-icon" src="/icon.png" width="56" height="56" alt="">
+        <h1 id="login-title">Acesso ao check-in</h1>
+        <p class="login-event">Festival de Natal</p>
+        <form id="login">
+          <label for="code">Código de acesso</label>
+          <div class="code-field">
+            <input id="code" type="password" required minlength="6" maxlength="128"
+              placeholder="Digite o código da equipe" autocapitalize="off" spellcheck="false">
+            <button id="toggle-code" class="icon-button" type="button" aria-controls="code"
+              aria-label="Mostrar código" title="Mostrar código" aria-pressed="false">
+              <svg class="icon eye-open" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+              </svg>
+              <svg class="icon eye-closed" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m3 3 18 18M10.6 6.1a11 11 0 0 1 1.4-.1c6.4 0 10 6 10 6a16 16 0 0 1-2.7 3.1M6.1 7.9C3.5 9.6 2 12 2 12s3.6 6 10 6a10 10 0 0 0 4.1-.9"/>
+                <path d="M10.1 10.1a2.7 2.7 0 0 0 3.8 3.8"/>
+              </svg>
+            </button>
+          </div>
+          <button class="primary" id="connect" type="submit">
+            Conectar
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
+          </button>
+          <p id="status" class="login-status" role="status"></p>
+        </form>
+      </div>
+    </section>
+    <section id="station" class="workspace" hidden aria-label="Estação de check-in">
+      <header class="toolbar">
+        <div class="toolbar-brand">
+          <img src="/icon.png" width="38" height="38" alt="">
+          <div>
+            <h1>Multi Autoatendimento</h1>
+            <p>Festival de Natal</p>
+          </div>
+        </div>
+        <span id="stage-badge" class="stage-badge" data-state="waiting">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="badge-text">Aguardando Android</span>
+        </span>
+        <button id="disconnect" class="secondary exit-button" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17v3H4V4h6v3m3 1 4 4-4 4m-5-4h13"/></svg>
+          Sair
         </button>
-      </div>
-      <button id="connect">Conectar</button>
-    </form>
-    <p id="status" role="status" aria-live="polite">A estação está desconectada.</p>
-    <section id="station" hidden aria-label="Estação de check-in">
-      <div class="actions">
-        <button id="start" type="button" disabled>Abrir câmera</button>
-        <button id="stop" type="button" hidden>Parar câmera</button>
-        <button id="disconnect" class="secondary" type="button">Sair</button>
-      </div>
-      <p id="camera-status" role="status"></p>
-      <video id="preview" playsinline muted hidden aria-label="Imagem da câmera do iPhone"></video>
-      <div id="android" hidden>
-        <h2>Multi Autoatendimento</h2>
-        <img id="screen" draggable="false" alt="Tela do Multi Autoatendimento">
+      </header>
+      <div class="workspace-content">
+        <div class="device-area">
+          <div id="stage-state" class="stage-state" role="status">
+            <div class="device-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6" y="2.5" width="12" height="19" rx="2.4"/>
+                <path d="M10 5.5h4m-3 13h2"/>
+              </svg>
+            </div>
+            <h2 id="stage-title">Aguardando Android</h2>
+            <p id="stage-detail">A tela do aplicativo aparece assim que o emulador se conectar.</p>
+          </div>
+          <div id="android" class="android" hidden>
+            <img id="screen" draggable="false" alt="Tela ao vivo do Multi Autoatendimento">
+          </div>
+        </div>
+        <footer id="controls" class="controls" hidden>
+          <button id="go-back" class="secondary" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-7 7 7 7M4 12h16"/></svg>
+            Voltar
+          </button>
+          <button id="open-keyboard" class="secondary" type="button" aria-controls="keyboard" aria-expanded="false">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 9.5h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M7 14h10"/>
+            </svg>
+            Teclado
+          </button>
+          <button id="start" class="secondary" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="3.2"/>
+            </svg>
+            Câmera do iPhone
+          </button>
+          <button id="stop" class="secondary" type="button" hidden>Desligar câmera</button>
+        </footer>
+        <form id="keyboard" class="keyboard" hidden>
+          <input id="remote-text" type="text" maxlength="100" placeholder="Texto para o aplicativo"
+            aria-label="Texto para o aplicativo" autocomplete="off" autocapitalize="off">
+          <button class="secondary" type="submit">Digitar</button>
+          <button id="send-enter" class="secondary" type="button">Enter</button>
+        </form>
+        <p id="control-status" class="control-status" role="status"></p>
+        <video id="preview" playsinline muted hidden aria-label="Imagem da câmera do iPhone"></video>
       </div>
     </section>
   </main>

@@ -48,6 +48,14 @@ O serviço usa o endereço `onrender.com` como origem padrão. Configure `PUBLIC
 
 ## Máquina que executa o APK
 
+O Android roda na máquina que executa o emulador. O Render hospeda o site e a conexão com os celulares. Enquanto o emulador estiver ligado e conectado, a página mostra a tela do APK e oferece toque, rolagem, teclado e Voltar.
+
+### Windows para abrir e controlar o APK pelo navegador
+
+Use o [Android Emulator](https://developer.android.com/studio/run/emulator) com um AVD x86-64 chamado `FestivalAPK`. Na pasta do projeto, rode `npm ci`. Configure `BRIDGE_TOKEN` na sessão local e execute `npm run android:windows`. O inicializador usa a URL do serviço atual, confere o SHA-256 do arquivo original na pasta Downloads e instala o APK preservando os dados do AVD. Se precisar, use `ANDROID_HOME`, `ANDROID_AVD_HOME`, `ANDROID_AVD_NAME`, `APK_PATH` e `RELAY_URL` para apontar o inicializador às suas instalações.
+
+### Linux para transmitir a câmera do iPhone ao APK
+
 Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/android-emulator-container-scripts#requirements), FFmpeg, [v4l2loopback](https://github.com/v4l2loopback/v4l2loopback), SDK Android com `emulator` e `adb` no PATH e um AVD x86-64. Rode a ponte e o Android na máquina que pode acessar o sistema da empresa, inclusive pela rede local do evento se for necessário.
 
 1. Crie a câmera virtual na máquina Linux e confirme que o usuário da ponte e do emulador pode acessar `/dev/video10`.
@@ -83,7 +91,7 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 
 1. Abra a URL HTTPS no Safari. Use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer.
 2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Use o olho para conferir o código enquanto digita. A sessão pode ser retomada na mesma aba por até 12 horas. Ao clicar em **Sair**, o site encerra a sessão e libera o Android para o próximo celular.
-3. Assim que um Android ficar disponível, toque em **Abrir câmera**. A mensagem **Aguardando um emulador Android** indica que o código foi aceito e o site está esperando a conexão da ponte.
+3. Assim que um Android ficar disponível, a tela do APK aparece. O controle **Câmera do iPhone** fica disponível nas pontes configuradas para receber a câmera. O estado **Aguardando Android** indica que o código foi aceito e que o site espera a conexão do emulador.
 4. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
 5. Se a pulseira também tiver NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. Leitura obrigatória do chip precisa de um equipamento compatível. A câmera do PWA lê apenas o código impresso.
 

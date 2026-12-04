@@ -1,12 +1,17 @@
 const byId = id => document.getElementById(id);
 const login = byId('login');
+const loginView = byId('login-view');
+const stationView = byId('station');
 const code = byId('code');
 const toggleCode = byId('toggle-code');
 const connect = byId('connect');
 const start = byId('start');
 const stop = byId('stop');
 const status = byId('status');
-const cameraStatus = byId('camera-status');
+const controlStatus = byId('control-status');
+const controls = byId('controls');
+const keyboard = byId('keyboard');
+const keyboardButton = byId('open-keyboard');
 const preview = byId('preview');
 const android = byId('android');
 const screen = byId('screen');
@@ -18,10 +23,13 @@ drawing.fillStyle = '#000';
 
 let socket;
 let bridgeOnline = false;
+let bridgeCamera = false;
 let pendingCamera = false;
 let stream;
 let timer;
 let screenUrl;
+let screenTimer;
+let gesture;
 let resumeToken;
 let reconnectTimer;
 let leavingPage = false;
@@ -39,7 +47,9 @@ function rememberSession(token) {
 function showCode(visible) {
   code.type = visible ? 'text' : 'password';
   toggleCode.setAttribute('aria-pressed', String(visible));
-  byId('toggle-label').textContent = visible ? 'Ocultar' : 'Mostrar';
+  const label = visible ? 'Ocultar código' : 'Mostrar código';
+  toggleCode.setAttribute('aria-label', label);
+  toggleCode.title = label;
 }
 
 toggleCode.addEventListener('click', () => showCode(code.type === 'password'));
@@ -49,9 +59,29 @@ function send(message) {
 }
 
 function updateCameraButtons() {
-  start.hidden = Boolean(stream);
-  start.disabled = !bridgeOnline || android.hidden || pendingCamera;
+  start.hidden = !bridgeOnline || !bridgeCamera || android.hidden || Boolean(stream);
+  start.disabled = pendingCamera;
   stop.hidden = !stream;
+}
+
+function setStage(title, detail, live = false) {
+  byId('stage-badge').dataset.state = live ? 'live' : 'waiting';
+  byId('badge-text').textContent = title;
+  byId('stage-state').hidden = live;
+  byId('stage-title').textContent = title;
+  byId('stage-detail').textContent = detail;
+}
+
+function setLoginStatus(message, busy = false) {
+  status.dataset.busy = String(busy);
+  status.textContent = message;
+}
+
+function toggleKeyboard(open) {
+  keyboard.hidden = !open;
+  keyboardButton.setAttribute('aria-expanded', String(open));
+  if (open) byId('remote-text').focus();
+  else byId('remote-text').value = '';
 }
 
 function stopCamera() {
@@ -60,31 +90,36 @@ function stopCamera() {
   stream = undefined;
   preview.srcObject = null;
   preview.hidden = true;
-  cameraStatus.textContent = '';
+  controlStatus.textContent = '';
   send({ type: 'camera', active: false });
   updateCameraButtons();
 }
 
 function clearScreen() {
+  clearTimeout(screenTimer);
+  gesture = undefined;
   android.hidden = true;
+  controls.hidden = true;
+  toggleKeyboard(false);
   screen.removeAttribute('src');
   if (screenUrl) URL.revokeObjectURL(screenUrl);
   screenUrl = undefined;
   updateCameraButtons();
 }
 
-function setBridge(connected) {
+function setBridge(connected, camera = false) {
   bridgeOnline = connected;
+  bridgeCamera = camera;
   stopCamera();
   clearScreen();
-  status.textContent = connected ? 'Android conectado. Aguardando a tela do aplicativo.'
-    : 'Aguardando o computador que executa o aplicativo.';
+  if (connected) setStage('Android conectado', 'Carregando a tela do Multi Autoatendimento.');
+  else setStage('Aguardando Android', 'A tela do aplicativo aparece assim que o emulador se conectar.');
 }
 
 function openConnection(message) {
   clearTimeout(reconnectTimer);
   connect.disabled = true;
-  status.textContent = 'Conectando…';
+  setLoginStatus('Conectando…', true);
   const url = new URL('/station', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const connection = new WebSocket(url);
@@ -100,9 +135,18 @@ function openConnection(message) {
       screenUrl = URL.createObjectURL(new Blob([data], { type: 'image/png' }));
       screen.src = screenUrl;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
-      android.hidden = false;
-      status.textContent = 'Aplicativo conectado.';
-      updateCameraButtons();
+      if (android.hidden) {
+        android.hidden = false;
+        controls.hidden = false;
+        setStage('Ao vivo', '', true);
+        updateCameraButtons();
+      }
+      clearTimeout(screenTimer);
+      screenTimer = setTimeout(() => {
+        stopCamera();
+        clearScreen();
+        setStage('Aguardando imagem', 'A tela volta quando o Android voltar a enviar imagens.');
+      }, 6000);
       return;
     }
     const message = JSON.parse(data);
@@ -111,18 +155,27 @@ function openConnection(message) {
       code.value = '';
       showCode(false);
       login.hidden = true;
-      byId('station').hidden = false;
+      loginView.hidden = true;
+      stationView.hidden = false;
       setBridge(false);
     }
-    if (message.type === 'bridge') setBridge(message.connected);
+    if (message.type === 'bridge') setBridge(message.connected, message.camera !== false);
     if (message.type === 'queued') {
-      status.textContent = message.androids === 0 ? 'Aguardando um emulador Android.'
-        : `Androids em uso. Posição na fila: ${message.position}.`;
+      if (message.androids === 0) {
+        setStage('Aguardando Android', 'Seu código foi aceito. A tela aparece assim que um emulador se conectar.');
+      } else {
+        setStage('Androids em uso', `Posição ${message.position} na fila. A tela abre automaticamente quando liberar.`);
+      }
     }
     if (message.type === 'waiting-app') {
-      status.textContent = 'Abra o Multi Autoatendimento no Android.';
       stopCamera();
       clearScreen();
+      setStage('Aguardando aplicativo', 'Abra o Multi Autoatendimento no Android para liberar a tela.');
+    }
+    if (message.type === 'waiting-device') {
+      stopCamera();
+      clearScreen();
+      setStage('Iniciando Android', 'A ponte está conectada. Aguarde o emulador ficar pronto.');
     }
   });
   connection.addEventListener('close', event => {
@@ -131,14 +184,16 @@ function openConnection(message) {
     setBridge(false);
     if (event.code === 4001 || event.code === 4002) rememberSession(undefined);
     if (resumeToken && !leavingPage) {
-      status.textContent = 'Reconectando…';
+      setLoginStatus('Reconectando…', true);
+      setStage('Reconectando', 'A sessão será retomada quando a conexão voltar.');
       reconnectTimer = setTimeout(restoreSession, 3000);
       return;
     }
     login.hidden = false;
-    byId('station').hidden = true;
+    loginView.hidden = false;
+    stationView.hidden = true;
     connect.disabled = false;
-    status.textContent = event.reason || 'Conexão encerrada. Conecte novamente para continuar.';
+    setLoginStatus(event.reason || (event.code === 1000 ? '' : 'Conexão encerrada. Conecte novamente para continuar.'));
   });
 }
 
@@ -152,7 +207,7 @@ login.addEventListener('submit', event => {
   event.preventDefault();
   const token = code.value.trim();
   if (token.length < 6) {
-    status.textContent = 'Digite um código com pelo menos seis caracteres.';
+    setLoginStatus('Digite um código com pelo menos seis caracteres.');
     return;
   }
   openConnection({ type: 'authenticate', token });
@@ -189,7 +244,7 @@ start.addEventListener('click', async () => {
       audio: false,
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
     });
-    if (socket !== connection || !bridgeOnline || android.hidden || document.hidden) {
+    if (socket !== connection || !bridgeOnline || !bridgeCamera || android.hidden || document.hidden) {
       for (const track of camera.getTracks()) track.stop();
       return;
     }
@@ -200,11 +255,10 @@ start.addEventListener('click', async () => {
     if (stream !== camera) return;
     for (const track of camera.getVideoTracks()) track.addEventListener('ended', stopCamera, { once: true });
     send({ type: 'camera', active: true });
-    cameraStatus.textContent = 'Aponte para o código da pulseira e confira o resultado na tela do aplicativo.';
     sendFrame(camera);
   } catch (error) {
     stopCamera();
-    cameraStatus.textContent = error.name === 'NotAllowedError'
+    controlStatus.textContent = error.name === 'NotAllowedError'
       ? 'Permita o acesso à câmera nos ajustes do Safari e tente novamente.'
       : 'Câmera indisponível. Abra a estação em HTTPS e tente novamente.';
   } finally {
@@ -214,10 +268,46 @@ start.addEventListener('click', async () => {
 });
 
 stop.addEventListener('click', stopCamera);
-screen.addEventListener('click', event => {
+function screenPoint(event) {
   const bounds = screen.getBoundingClientRect();
-  send({ type: 'tap', x: (event.clientX - bounds.left) / bounds.width,
-    y: (event.clientY - bounds.top) / bounds.height });
+  const unit = value => Math.max(0, Math.min(1, value));
+  return {
+    x: unit((event.clientX - bounds.left) / bounds.width),
+    y: unit((event.clientY - bounds.top) / bounds.height),
+  };
+}
+
+screen.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  gesture = { id: event.pointerId, time: performance.now(), ...screenPoint(event) };
+  screen.setPointerCapture(event.pointerId);
+});
+screen.addEventListener('pointerup', event => {
+  if (gesture?.id !== event.pointerId) return;
+  const { x, y, time } = gesture;
+  const end = screenPoint(event);
+  gesture = undefined;
+  if (Math.hypot(end.x - x, end.y - y) < .03) send({ type: 'tap', ...end });
+  else send({
+    type: 'swipe', x, y, toX: end.x, toY: end.y,
+    duration: Math.max(80, Math.min(650, Math.round(performance.now() - time))),
+  });
+});
+screen.addEventListener('pointercancel', () => { gesture = undefined; });
+
+byId('go-back').addEventListener('click', () => send({ type: 'key', key: 'back' }));
+byId('send-enter').addEventListener('click', () => send({ type: 'key', key: 'enter' }));
+keyboardButton.addEventListener('click', () => toggleKeyboard(keyboard.hidden));
+keyboard.addEventListener('submit', event => {
+  event.preventDefault();
+  const input = byId('remote-text');
+  if (!/^[A-Za-z0-9 @._+,:\/-]{1,100}$/.test(input.value)) {
+    controlStatus.textContent = 'Use letras sem acento, números e pontuação simples.';
+    return;
+  }
+  send({ type: 'text', text: input.value });
+  input.value = '';
+  controlStatus.textContent = '';
 });
 byId('disconnect').addEventListener('click', () => {
   rememberSession(undefined);
@@ -227,9 +317,10 @@ byId('disconnect').addEventListener('click', () => {
   else {
     socket?.close();
     login.hidden = false;
-    byId('station').hidden = true;
+    loginView.hidden = false;
+    stationView.hidden = true;
     connect.disabled = false;
-    status.textContent = 'Sessão encerrada.';
+    setLoginStatus('');
   }
 });
 document.addEventListener('visibilitychange', () => {
