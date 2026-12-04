@@ -26,7 +26,7 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
 }, async t => {
   const profile = await mkdtemp(join(tmpdir(), 'checkin-browser-test-'));
   const url = 'http://127.0.0.1:18482';
-  const operatorToken = 'simulacao-browser-token-1234567890';
+  const operatorToken = 'N4t4L7';
   const bridgeToken = 'simulacao-bridge-token-distinto-01234567';
   const relay = createRelay({ origin: url, operatorToken, bridgeToken });
   let bridge;
@@ -56,7 +56,11 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
     }
     const message = JSON.parse(data);
     messages.push(message);
-    if (message.type === 'operator' && message.connected) bridge.send(icon);
+    if (message.type === 'operator' && message.connected) {
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(message.session);
+      bridge.send(Buffer.concat([header, icon]));
+    }
   });
   await once(bridge, 'open');
 

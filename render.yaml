@@ -3,6 +3,7 @@ services:
     name: checkin-festival
     runtime: node
     plan: 0.5c-512mb
+    numInstances: 1
     buildCommand: npm ci && npm test
     startCommand: npm start
     healthCheckPath: /healthz

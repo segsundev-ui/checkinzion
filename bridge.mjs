@@ -39,7 +39,7 @@ const camera = spawn(ffmpeg, [
 ], { stdio: ['pipe', 'ignore', 'inherit'] });
 
 let socket;
-let operatorConnected = false;
+let session;
 let cameraActive = false;
 let lastFrame = blankFrame;
 let frameDeadline = 0;
@@ -95,22 +95,26 @@ async function appInForeground() {
 
 async function capture() {
   const connection = socket;
+  const assignedSession = session;
   try {
-    if (!operatorConnected || connection?.readyState !== WebSocket.OPEN || connection.bufferedAmount > 750_000) return;
+    if (!assignedSession || connection?.readyState !== WebSocket.OPEN || connection.bufferedAmount > 750_000) return;
     if (!(await appInForeground())) throw new Error('App fora de foco');
     const png = await android('exec-out', 'screencap', '-p');
     if (png.length < 24 || png.length > 2 * 1024 * 1024 || png.readUInt32BE(0) !== 0x89504e47) return;
     if (!(await appInForeground())) throw new Error('App fora de foco');
-    if (socket !== connection || !operatorConnected) return;
+    if (socket !== connection || session !== assignedSession) return;
     captureSize = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
     waiting = false;
-    connection.send(png);
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(assignedSession);
+    connection.send(Buffer.concat([header, png]));
   } catch {
+    if (session !== assignedSession || socket !== connection) return;
     captureSize = undefined;
     blankCamera();
-    if (!waiting && socket === connection && connection?.readyState === WebSocket.OPEN) {
+    if (!waiting && connection?.readyState === WebSocket.OPEN) {
       waiting = true;
-      connection.send(JSON.stringify({ type: 'waiting-app' }));
+      connection.send(JSON.stringify({ type: 'waiting-app', session: assignedSession }));
     }
   } finally {
     if (!exiting) captureTimer = setTimeout(capture, 400);
@@ -120,16 +124,17 @@ let captureTimer = setTimeout(capture, 0);
 
 async function tap(x, y) {
   const size = captureSize;
-  if (tapInProgress || !size || ![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) return;
+  const assignedSession = session;
+  if (tapInProgress || !assignedSession || !size || ![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) return;
   tapInProgress = true;
   try {
-    if (operatorConnected && await appInForeground()) {
+    if (await appInForeground() && session === assignedSession) {
       const col = Math.min(size.width - 1, Math.floor(x * size.width));
       const row = Math.min(size.height - 1, Math.floor(y * size.height));
       await android('shell', 'input', 'tap', String(col), String(row));
     }
   } catch {
-    captureSize = undefined;
+    if (session === assignedSession) captureSize = undefined;
   } finally {
     tapInProgress = false;
   }
@@ -154,7 +159,7 @@ function connect() {
   socket.on('ping', expectHeartbeat);
   socket.on('message', (data, binary) => {
     if (binary) {
-      if (operatorConnected && cameraActive && captureSize) {
+      if (session && cameraActive && captureSize) {
         lastFrame = data;
         frameDeadline = performance.now() + 550;
       }
@@ -163,7 +168,8 @@ function connect() {
     let message;
     try { message = JSON.parse(data.toString()); } catch { return; }
     if (message?.type === 'operator') {
-      operatorConnected = message.connected === true;
+      session = message.connected === true && Number.isSafeInteger(message.session)
+        && message.session > 0 && message.session <= 0xffffffff ? message.session : undefined;
       waiting = false;
       cameraActive = false;
       captureSize = undefined;
@@ -178,7 +184,7 @@ function connect() {
   socket.on('error', () => {});
   socket.on('close', () => {
     clearTimeout(watchdog);
-    operatorConnected = false;
+    session = undefined;
     cameraActive = false;
     captureSize = undefined;
     blankCamera();

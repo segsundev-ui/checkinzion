@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -16,6 +17,10 @@ const assets = new Map(files.map(([path, file, type]) => [
 ]));
 const MAX_JPEG = 512 * 1024;
 const MAX_SCREEN = 2 * 1024 * 1024;
+const SESSION_HEADER = 4;
+const MAX_ANDROID_SESSIONS = 10;
+const MAX_WAITING_OPERATORS = 30;
+const AUTH_WINDOW = 60_000;
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function matches(secret, candidate) {
@@ -42,30 +47,68 @@ function reject(socket, code) {
   socket.end(`HTTP/1.1 ${code}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-export function createRelay({ operatorToken, bridgeToken, origin, stations = [{ id: 'festival', operatorToken, bridgeToken }] }) {
-  const stationsById = new Map();
-  const tokens = new Set();
-  for (const station of stations) {
-    if (typeof station.id !== 'string' || !/^[-a-z0-9]{1,32}$/.test(station.id) || stationsById.has(station.id)) {
-      throw new Error('Defina um identificador exclusivo para cada estação.');
-    }
-    for (const token of [station.operatorToken, station.bridgeToken]) {
-      if (!/^[-_a-zA-Z0-9]{32,128}$/.test(token ?? '') || tokens.has(token)) {
-        throw new Error('Use chaves exclusivas, com 32 a 128 caracteres seguros para URL.');
-      }
-      tokens.add(token);
-    }
-    stationsById.set(station.id, {
-      operatorSecret: Buffer.from(station.operatorToken),
-      bridgeSecret: Buffer.from(station.bridgeToken),
-      cameraOn: false,
-      lastFrame: -Infinity,
-    });
+function relayCredentials(operatorToken, bridgeToken, stations) {
+  const pools = new Map();
+  const fixedStations = new Map();
+  const bridgeTokens = new Set();
+  let defaultBridge;
+  if (stations !== undefined && (!Array.isArray(stations) || !stations.length || stations.length > MAX_ANDROID_SESSIONS)) {
+    throw new Error('Configure de 1 a 10 estações em STATION_CONFIG.');
   }
-  if (!stationsById.size) throw new Error('Configure pelo menos uma estação.');
+  for (const entry of stations ?? [{ operatorToken, bridgeToken }]) {
+    const { id, operatorToken: code, bridgeToken: key } = entry ?? {};
+    if (stations && (typeof id !== 'string' || !/^[-a-z0-9]{1,32}$/.test(id) || fixedStations.has(id))) {
+      throw new Error('Defina um identificador único para cada Android em STATION_CONFIG.');
+    }
+    if (typeof code !== 'string' || !/^[-_a-zA-Z0-9]{6,128}$/.test(code)) {
+      throw new Error('OPERATOR_TOKEN precisa ter de 6 a 128 letras, números, hífens ou sublinhados.');
+    }
+    if (typeof key !== 'string' || !/^[-_a-zA-Z0-9]{32,128}$/.test(key)) {
+      throw new Error('BRIDGE_TOKEN precisa ter de 32 a 128 letras, números, hífens ou sublinhados.');
+    }
+    if (!pools.has(code)) pools.set(code, { secret: Buffer.from(code), waiting: [] });
+    const credential = { pool: pools.get(code), secret: Buffer.from(key) };
+    bridgeTokens.add(key);
+    if (stations) fixedStations.set(id, credential);
+    else defaultBridge = credential;
+  }
+  if ([...pools.keys()].some(code => bridgeTokens.has(code))) {
+    throw new Error('OPERATOR_TOKEN e BRIDGE_TOKEN precisam ser diferentes.');
+  }
+  return { pools: [...pools.values()], fixedStations, defaultBridge };
+}
+
+export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
+  const { pools, fixedStations, defaultBridge } = relayCredentials(operatorToken, bridgeToken, stations);
+  const connectedBridges = new Map();
+  const failedByAddress = new Map();
+  let authWindowEnd = 0;
+  let failedLogins = 0;
+  let nextSession = 0;
   const appOrigin = new URL(origin).origin;
   const socketOrigin = appOrigin.replace(/^http/, 'ws');
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SCREEN });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SCREEN + SESSION_HEADER });
+
+  function dispatch(pool) {
+    pool.waiting = pool.waiting.filter(operator => operator.socket.readyState === WebSocket.OPEN);
+    const bridges = [...connectedBridges.values()].filter(slot => slot.pool === pool);
+    for (const slot of bridges) {
+      if (slot.operator || slot.socket.readyState !== WebSocket.OPEN) continue;
+      const operator = pool.waiting.shift();
+      if (!operator) break;
+      nextSession = (nextSession % 0xffffffff) + 1;
+      operator.slot = slot;
+      slot.operator = operator;
+      slot.session = nextSession;
+      slot.cameraOn = false;
+      slot.lastFrame = -Infinity;
+      send(operator.socket, { type: 'bridge', connected: true });
+      send(slot.socket, { type: 'operator', connected: true, session: slot.session });
+    }
+    for (const [index, operator] of pool.waiting.entries()) {
+      send(operator.socket, { type: 'queued', position: index + 1, androids: bridges.length });
+    }
+  }
 
   const server = createServer((request, response) => {
     const path = request.url?.split('?')[0];
@@ -87,20 +130,27 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations = [{ 
   server.on('upgrade', (request, socket, head) => {
     if (!request.url?.startsWith('/')) return reject(socket, '400 Bad Request');
     const route = new URL(`http://localhost${request.url}`);
-    const station = stationsById.get(route.searchParams.get('station') ?? 'festival');
-    if (!station) return reject(socket, '403 Forbidden');
     const fromWorker = route.pathname === '/bridge';
+    const stationId = route.searchParams.get('station') ?? 'festival';
+    const credential = fixedStations.get(stationId) ?? defaultBridge;
     if (fromWorker) {
       const auth = request.headers.authorization;
-      if (!auth?.startsWith('Bearer ') || !matches(station.bridgeSecret, auth.slice(7))) {
+      if (!/^[-a-z0-9]{1,32}$/.test(stationId) || !credential || !auth?.startsWith('Bearer ')
+        || !matches(credential.secret, auth.slice(7))) {
         return reject(socket, '401 Unauthorized');
       }
-      if (station.bridge) return reject(socket, '409 Conflict');
+      if (connectedBridges.has(stationId)) return reject(socket, '409 Conflict');
+      if (connectedBridges.size >= MAX_ANDROID_SESSIONS) return reject(socket, '503 Service Unavailable');
     } else if (route.pathname !== '/station' || request.headers.origin !== appOrigin) {
       return reject(socket, '403 Forbidden');
     }
 
     wss.handleUpgrade(request, socket, head, (connection) => {
+      const edgeAddress = request.headers['cf-connecting-ip'];
+      const address = process.env.RENDER === 'true' && typeof edgeAddress === 'string' && isIP(edgeAddress)
+        ? edgeAddress : request.socket.remoteAddress;
+      const slot = fromWorker ? { socket: connection, pool: credential.pool } : undefined;
+      let operator;
       let alive = true;
       connection.on('error', () => connection.terminate());
       connection.on('pong', () => { alive = true; });
@@ -113,62 +163,93 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations = [{ 
       connection.on('close', () => {
         clearInterval(keepAlive);
         clearTimeout(authTimeout);
-        if (connection === station.operator) {
-          station.operator = undefined;
-          station.cameraOn = false;
-          send(station.bridge, { type: 'operator', connected: false });
+        if (slot) {
+          connectedBridges.delete(stationId);
+          if (slot.operator) {
+            slot.operator.slot = undefined;
+            slot.pool.waiting.unshift(slot.operator);
+            send(slot.operator.socket, { type: 'bridge', connected: false });
+            slot.operator = undefined;
+          }
+          dispatch(slot.pool);
         }
-        if (connection === station.bridge) {
-          station.bridge = undefined;
-          station.cameraOn = false;
-          send(station.operator, { type: 'bridge', connected: false });
+        if (operator) {
+          if (operator.slot) {
+            operator.slot.operator = undefined;
+            operator.slot.cameraOn = false;
+            send(operator.slot.socket, { type: 'operator', connected: false });
+          } else {
+            operator.pool.waiting = operator.pool.waiting.filter(waiting => waiting !== operator);
+          }
+          dispatch(operator.pool);
         }
       });
 
-      if (fromWorker) {
-        station.bridge = connection;
-        send(station.operator, { type: 'bridge', connected: true });
-        send(connection, { type: 'operator', connected: Boolean(station.operator) });
+      if (slot) {
+        connectedBridges.set(stationId, slot);
+        dispatch(slot.pool);
+        if (!slot.operator) send(connection, { type: 'operator', connected: false });
       }
       connection.on('message', (data, binary) => {
-        if (fromWorker) {
-          if (binary && data.subarray(0, PNG.length).equals(PNG)) send(station.operator, data, true);
-          if (!binary && json(data)?.type === 'waiting-app') {
-            station.cameraOn = false;
-            send(station.operator, { type: 'waiting-app' });
+        if (slot) {
+          if (!slot.operator) return;
+          if (binary) {
+            if (data.length < SESSION_HEADER + PNG.length || data.readUInt32BE(0) !== slot.session) return;
+            const png = data.subarray(SESSION_HEADER);
+            if (png.subarray(0, PNG.length).equals(PNG)) send(slot.operator.socket, png, true);
+          } else {
+            const message = json(data);
+            if (message?.type === 'waiting-app' && message.session === slot.session) {
+              slot.cameraOn = false;
+              send(slot.operator.socket, { type: 'waiting-app' });
+            }
           }
           return;
         }
         const message = binary ? null : json(data);
-        if (connection !== station.operator) {
-          if (message?.type !== 'authenticate' || !matches(station.operatorSecret, message.token)) {
+        if (!operator) {
+          const now = Date.now();
+          if (now >= authWindowEnd) {
+            authWindowEnd = now + AUTH_WINDOW;
+            failedLogins = 0;
+            failedByAddress.clear();
+          }
+          const failures = failedByAddress.get(address) ?? 0;
+          if (failedLogins >= 120 || failures >= 10) {
+            return connection.close(1008, 'Muitas tentativas. Aguarde um minuto.');
+          }
+          const pool = message?.type === 'authenticate' && pools.find(group => matches(group.secret, message.token));
+          if (!pool) {
+            failedLogins++;
+            failedByAddress.set(address, failures + 1);
             return connection.close(1008, 'Código inválido');
           }
-          if (station.operator) return connection.close(1008, 'Estação em uso');
+          if (pool.waiting.length >= MAX_WAITING_OPERATORS) return connection.close(1013, 'Fila cheia. Tente novamente em instantes.');
           clearTimeout(authTimeout);
-          station.operator = connection;
-          station.cameraOn = false;
-          station.lastFrame = -Infinity;
-          send(connection, { type: 'authenticated', bridge: Boolean(station.bridge) });
-          send(station.bridge, { type: 'operator', connected: true });
+          operator = { socket: connection, pool };
+          pool.waiting.push(operator);
+          send(connection, { type: 'authenticated' });
+          dispatch(pool);
           return;
         }
+        const station = operator.slot;
+        if (!station) return;
         if (binary) {
           if (!station.cameraOn || data.length > MAX_JPEG || data.length < 4) return;
           if (data[0] !== 0xff || data[1] !== 0xd8 || data.at(-2) !== 0xff || data.at(-1) !== 0xd9) return;
           const now = performance.now();
           if (now - station.lastFrame < 70) return;
           station.lastFrame = now;
-          send(station.bridge, data, true);
+          send(station.socket, data, true);
           return;
         }
         if (message?.type === 'camera' && typeof message.active === 'boolean') {
-          station.cameraOn = message.active && Boolean(station.bridge);
-          return send(station.bridge, { type: 'camera', active: station.cameraOn });
+          station.cameraOn = message.active;
+          return send(station.socket, { type: 'camera', active: station.cameraOn });
         }
         if (message?.type === 'tap' && [message.x, message.y]
           .every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
-          send(station.bridge, { type: 'tap', x: message.x, y: message.y });
+          send(station.socket, { type: 'tap', x: message.x, y: message.y });
         }
       });
     });

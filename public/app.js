@@ -66,7 +66,6 @@ login.addEventListener('submit', event => {
   const token = code.value.trim();
   code.value = '';
   const url = new URL('/station', location.href);
-  url.searchParams.set('station', byId('station-id').value.trim());
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const connection = new WebSocket(url);
   socket = connection;
@@ -87,9 +86,13 @@ login.addEventListener('submit', event => {
     if (message.type === 'authenticated') {
       login.hidden = true;
       byId('station').hidden = false;
-      setBridge(message.bridge);
+      setBridge(false);
     }
     if (message.type === 'bridge') setBridge(message.connected);
+    if (message.type === 'queued') {
+      status.textContent = message.androids === 0 ? 'Aguardando um emulador Android.'
+        : `Androids em uso. Posição na fila: ${message.position}.`;
+    }
     if (message.type === 'waiting-app') {
       status.textContent = 'Abra o Multi Autoatendimento no Android.';
       stopCamera();

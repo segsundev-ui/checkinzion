@@ -1,6 +1,6 @@
 # Check-in do Festival de Natal
 
-O iPhone abre o site como app na Tela de Início e envia imagens da câmera traseira ao emulador Android. O **Multi Autoatendimento 2026.11.27** continua responsável por ler o código, aplicar as regras e registrar o que fizer parte do seu fluxo. A página mostra a tela do Android.
+O [Android Emulator](https://developer.android.com/studio/run/emulator) executa o APK original do **Multi Autoatendimento 2026.11.27**. O site mostra a tela do APK, encaminha os toques e entrega a imagem da câmera do iPhone. O APK faz a leitura da pulseira e aplica o fluxo da empresa.
 
 ```text
 iPhone (Safari/PWA) ←→ Render Web Service (HTTPS/WSS) ←→ ponte Linux (WSS)
@@ -8,7 +8,7 @@ iPhone (Safari/PWA) ←→ Render Web Service (HTTPS/WSS) ←→ ponte Linux (WS
                                                      Android + APK original
 ```
 
-Cada estação tem um operador conectado por vez. Para operação simultânea, cada estação usa seu próprio Android, dispositivo de câmera virtual e par de chaves. O Render hospeda a página e encaminha as mensagens. As conexões precisam de internet até o Render e o Android precisa alcançar o sistema da empresa.
+Todos entram pela mesma URL com um código compartilhado. O Web Service do Render serve o frontend e o backend. Ele distribui os celulares entre até dez emuladores e mantém uma fila quando todos estão ocupados. Cada emulador atende a um celular por vez. O Android precisa alcançar o sistema da empresa.
 
 ## Testes locais
 
@@ -19,19 +19,27 @@ npm ci
 npm test
 ```
 
-Os testes simulam os dois lados da conexão e verificam o envio de imagens, o retorno da tela, comandos de toque, chaves inválidas, queda e recuperação da ponte e isolamento entre duas estações. A simulação usa dados locais e não registra entradas.
+Os testes usam Androids e celulares simulados para verificar dez conexões simultâneas, fila, reconexão, isolamento das telas, envio de imagens, toques e limite de tentativas de código. As simulações usam dados locais.
 
 Para incluir a simulação de câmera no Chrome em uma janela com dimensões de iPhone, defina `CHECKIN_CHROME_BIN` com o caminho do Chrome e rode `npm test`. Essa simulação verifica a captura de JPEG no navegador. Use um iPhone físico para validar o Safari.
 
 ## GitHub e Render
 
-1. Abra o [painel do Render](https://dashboard.render.com/) e selecione **New → Blueprint**. Se o GitHub ainda não estiver conectado, autorize o acesso ao repositório [segsundev-ui/checkinzion](https://github.com/segsundev-ui/checkinzion).
-2. Clique em **Connect** ao lado de `checkinzion`. Informe o nome `checkinzion`, selecione a branch `main` e mantenha `render.yaml` como caminho do Blueprint.
-3. Gere duas chaves diferentes com o comando abaixo. Preencha `OPERATOR_TOKEN` com a primeira e `BRIDGE_TOKEN` com a segunda. Guarde a segunda para configurar a ponte Linux e compartilhe apenas o código de operador com a equipe.
+Se o Web Service `checkin-festival` já estiver criado, abra **Environment** nesse serviço, altere `OPERATOR_TOKEN` e selecione **Save and deploy**. A URL desse serviço continua sendo a da equipe.
 
-```sh
-node -e "for(let i=0;i<2;i++) console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
-```
+1. Para o primeiro deploy, abra o [painel do Render](https://dashboard.render.com/) e selecione **New → Blueprint**. Se o GitHub ainda não estiver conectado, autorize o acesso ao repositório [segsundev-ui/checkinzion](https://github.com/segsundev-ui/checkinzion).
+2. Clique em **Connect** ao lado de `checkinzion`. Informe o nome `checkinzion`, selecione a branch `main` e mantenha `render.yaml` como caminho do Blueprint.
+3. Em `OPERATOR_TOKEN`, escolha o código compartilhado do evento. Use pelo menos seis letras ou números. Também são aceitos hífen e sublinhado. As letras maiúsculas e minúsculas são distintas. Em `BRIDGE_TOKEN`, use uma chave de pelo menos 32 caracteres do mesmo conjunto, diferente do código do evento. Essa chave é usada pelas pontes Android.
+
+   Para gerar a chave da ponte no PowerShell 5.1, use:
+
+   ```powershell
+   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+   $bytes = New-Object byte[] 24
+   $rng.GetBytes($bytes)
+   $rng.Dispose()
+   [BitConverter]::ToString($bytes).Replace('-', '')
+   ```
 
 4. Confira o Web Service `checkin-festival` e clique em **Deploy Blueprint**. O [render.yaml](render.yaml) configura Node.js com testes no build e o plano pago de **0,5 CPU e 512 MB** (antigo Starter), que fica ativo sem tráfego.
 5. Abra o serviço após o deploy e copie sua URL `https://…onrender.com`. Abra a URL seguida de `/healthz` e confirme a resposta `ok`. Use a URL do serviço, sem `/healthz`, em `RELAY_URL` na ponte Linux.
@@ -48,7 +56,7 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
    sudo modprobe v4l2loopback devices=1 video_nr=10 card_label=Festival exclusive_caps=0
    npm ci
    RELAY_URL='https://SEU-SERVICO.onrender.com' BRIDGE_TOKEN='CHAVE_DA_PONTE' \
-     ANDROID_SERIAL=emulator-5554 VIDEO_DEVICE=/dev/video10 npm run bridge
+     STATION_ID=festival-01 ANDROID_SERIAL=emulator-5554 VIDEO_DEVICE=/dev/video10 npm run bridge
    ```
 
    A ponte fornece uma imagem preta enquanto aguarda a câmera do iPhone. Após iniciá-la, abra outro terminal e confirme que a webcam Festival está na lista do emulador.
@@ -74,19 +82,12 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 ## Validação com iPhone e pulseira
 
 1. Abra a URL HTTPS no Safari. Use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer.
-2. Abra pelo ícone, mantenha o nome da estação como `festival`, informe o código e toque em **Abrir câmera**.
+2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Assim que um Android ficar disponível, toque em **Abrir câmera**. Use **Sair** para liberar o Android para o próximo celular.
 3. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
 4. Se a pulseira também tiver NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. Leitura obrigatória do chip precisa de um equipamento compatível. A câmera do PWA lê apenas o código impresso.
 
-## Mais de uma estação
+## Mais de um celular ao mesmo tempo
 
-Use uma única instância do Web Service no Render para manter todas as conexões da sessão na mesma instância. Defina a variável `STATION_CONFIG` no Render com o JSON de todas as estações, em lugar de `OPERATOR_TOKEN` e `BRIDGE_TOKEN`.
+Mantenha uma única instância do Web Service no Render. Para cada celular que pode ler em paralelo, abra um AVD com uma cópia do APK original e uma ponte com seu próprio `STATION_ID`, por exemplo `festival-01` e `festival-02`. As pontes usam a mesma URL e o mesmo `BRIDGE_TOKEN`. Se os AVDs estiverem na mesma máquina, cada um também precisa de sua própria porta ADB e de seu próprio `VIDEO_DEVICE`.
 
-```json
-[
-  { "id": "portao-a", "operatorToken": "CHAVE_OPERADOR_A", "bridgeToken": "CHAVE_PONTE_A" },
-  { "id": "portao-b", "operatorToken": "CHAVE_OPERADOR_B", "bridgeToken": "CHAVE_PONTE_B" }
-]
-```
-
-Substitua os exemplos por chaves exclusivas geradas acima. Configure cada processo da ponte com seu `STATION_ID`, `BRIDGE_TOKEN`, `ANDROID_SERIAL` e `VIDEO_DEVICE`. No iPhone, digite a estação correspondente e use seu código.
+Atualize o código da ponte junto com o site. O servidor associa as imagens à sessão atual de cada celular. Comece validando o APK, a conta da empresa e uma pulseira com um iPhone. Depois faça o teste de operação simultânea com a quantidade de emuladores prevista.

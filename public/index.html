@@ -18,10 +18,8 @@
   </header>
   <main>
     <form id="login">
-      <label for="station-id">Estação</label>
-      <input id="station-id" required maxlength="32" pattern="[a-z0-9\-]+" value="festival" autocapitalize="off" spellcheck="false">
-      <label for="code">Código da estação</label>
-      <input id="code" type="password" required minlength="32" maxlength="128" autocapitalize="off" spellcheck="false">
+      <label for="code">Código de acesso</label>
+      <input id="code" type="password" required minlength="6" maxlength="128" autocapitalize="off" spellcheck="false">
       <button id="connect">Conectar</button>
     </form>
     <p id="status" role="status" aria-live="polite">A estação está desconectada.</p>
@@ -34,7 +32,7 @@
       <p id="camera-status" role="status"></p>
       <video id="preview" playsinline muted hidden aria-label="Imagem da câmera do iPhone"></video>
       <div id="android" hidden>
-        <h2>Tela do aplicativo</h2>
+        <h2>Multi Autoatendimento</h2>
         <img id="screen" draggable="false" alt="Tela do Multi Autoatendimento">
       </div>
     </section>
