@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import WebSocket from 'ws';
+import { createRelay } from '../server.mjs';
+
+const chromeBinary = process.env.CHECKIN_CHROME_BIN;
+
+async function waitUntil(action, label) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const result = await action();
+    if (result) return result;
+    await delay(100);
+  }
+  throw new Error(label);
+}
+
+test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
+  skip: chromeBinary ? false : 'Defina CHECKIN_CHROME_BIN para testar com uma câmera simulada no Chrome',
+  timeout: 30_000,
+}, async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'checkin-browser-test-'));
+  const url = 'http://127.0.0.1:18482';
+  const operatorToken = 'simulacao-browser-token-1234567890';
+  const bridgeToken = 'simulacao-bridge-token-distinto-01234567';
+  const relay = createRelay({ origin: url, operatorToken, bridgeToken });
+  let bridge;
+  let chrome;
+  let devtools;
+  t.after(async () => {
+    devtools?.terminate();
+    bridge?.terminate();
+    relay.close();
+    chrome?.kill();
+    await delay(400);
+    await rm(profile, { force: true, recursive: true, maxRetries: 4 }).catch(() => {});
+  });
+  relay.listen(18482, '127.0.0.1');
+  await once(relay, 'listening');
+
+  const icon = await readFile(new URL('../public/icon.png', import.meta.url));
+  const frames = [];
+  const messages = [];
+  bridge = new WebSocket(url.replace('http:', 'ws:') + '/bridge', {
+    headers: { Authorization: `Bearer ${bridgeToken}` },
+  });
+  bridge.on('message', (data, binary) => {
+    if (binary) {
+      frames.push(data);
+      return;
+    }
+    const message = JSON.parse(data);
+    messages.push(message);
+    if (message.type === 'operator' && message.connected) bridge.send(icon);
+  });
+  await once(bridge, 'open');
+
+  chrome = spawn(chromeBinary, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`, '--use-fake-ui-for-media-stream',
+    '--use-fake-device-for-media-stream', 'about:blank',
+  ], { stdio: 'ignore', windowsHide: true });
+  chrome.on('error', () => {});
+  const discovery = await waitUntil(
+    () => readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => ''),
+    'O Chrome não iniciou',
+  );
+  const debugPort = discovery.split(/\r?\n/)[0];
+  const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json());
+  devtools = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+  await once(devtools, 'open');
+  let sequence = 0;
+  const pending = new Map();
+  devtools.on('message', buffer => {
+    const event = JSON.parse(buffer);
+    pending.get(event.id)?.(event);
+    pending.delete(event.id);
+  });
+  function cdp(method, params) {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      pending.set(id, event => event.error ? reject(new Error(event.error.message)) : resolve(event.result));
+      devtools.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    const response = await cdp('Runtime.evaluate', { expression, returnByValue: true, userGesture: true });
+    if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
+    return response.result.value;
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  });
+  await cdp('Page.navigate', { url });
+  await waitUntil(() => evaluate('Boolean(document.querySelector("#connect"))'), 'A página não abriu');
+  assert.equal(await evaluate('document.title'), 'Check-in do Festival');
+  await evaluate(`document.querySelector("#code").value = ${JSON.stringify(operatorToken)};
+    document.querySelector("#connect").click();`);
+  await waitUntil(
+    () => evaluate('!document.querySelector("#start").disabled && document.querySelector("#screen").naturalWidth === 512'),
+    'A tela simulada do Android não apareceu',
+  );
+  await evaluate('document.querySelector("#start").click()');
+  await waitUntil(() => frames.length >= 3, 'A câmera simulada não enviou quadros');
+  assert.ok(frames.every(frame => frame[0] === 255 && frame[1] === 216 && frame.at(-1) === 217));
+  assert.equal(await evaluate('document.querySelector("#preview").srcObject.active'), true);
+  await evaluate('document.querySelector("#stop").click()');
+  await waitUntil(
+    () => messages.some(message => message.type === 'camera' && message.active === false),
+    'A parada da câmera não chegou à ponte',
+  );
+  assert.equal(await evaluate('document.querySelector("#preview").srcObject'), null);
+});

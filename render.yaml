@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: checkin-festival
+    runtime: node
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm test
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: OPERATOR_TOKEN
+        sync: false
+      - key: BRIDGE_TOKEN
+        sync: false

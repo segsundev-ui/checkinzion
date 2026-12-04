@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "Check-in do Festival",
+  "short_name": "Check-in",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#15382f",
+  "background_color": "#fbf8ef",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }]
+}
