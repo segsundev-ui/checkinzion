@@ -16,6 +16,9 @@ h1 { margin: 0; font-size: 2rem; }
 h2 { font-size: 1rem; margin: 1rem 0 .5rem; }
 main { max-width: 38rem; margin: auto; padding: 1.25rem 1.25rem max(2rem, env(safe-area-inset-bottom)); }
 form { display: grid; gap: .65rem; }
+.code-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+.code-field input { min-width: 0; }
+.code-field button { white-space: nowrap; }
 label { font-weight: 650; }
 input, button { font: inherit; border-radius: .6rem; min-height: 48px; padding: .55rem .85rem; }
 input { border: 1px solid #827d73; max-width: 100%; }

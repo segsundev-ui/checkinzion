@@ -1,6 +1,7 @@
 const byId = id => document.getElementById(id);
 const login = byId('login');
 const code = byId('code');
+const toggleCode = byId('toggle-code');
 const connect = byId('connect');
 const start = byId('start');
 const stop = byId('stop');
@@ -21,6 +22,27 @@ let pendingCamera = false;
 let stream;
 let timer;
 let screenUrl;
+let resumeToken;
+let reconnectTimer;
+let leavingPage = false;
+const sessionKey = 'checkin-festival-session';
+try { resumeToken = sessionStorage.getItem(sessionKey); } catch {}
+
+function rememberSession(token) {
+  resumeToken = token;
+  try {
+    if (token) sessionStorage.setItem(sessionKey, token);
+    else sessionStorage.removeItem(sessionKey);
+  } catch {}
+}
+
+function showCode(visible) {
+  code.type = visible ? 'text' : 'password';
+  toggleCode.setAttribute('aria-pressed', String(visible));
+  byId('toggle-label').textContent = visible ? 'Ocultar' : 'Mostrar';
+}
+
+toggleCode.addEventListener('click', () => showCode(code.type === 'password'));
 
 function send(message) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -59,17 +81,18 @@ function setBridge(connected) {
     : 'Aguardando o computador que executa o aplicativo.';
 }
 
-login.addEventListener('submit', event => {
-  event.preventDefault();
+function openConnection(message) {
+  clearTimeout(reconnectTimer);
   connect.disabled = true;
   status.textContent = 'Conectando…';
-  const token = code.value.trim();
-  code.value = '';
   const url = new URL('/station', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const connection = new WebSocket(url);
   socket = connection;
-  connection.addEventListener('open', () => send({ type: 'authenticate', token }));
+  connection.addEventListener('open', () => {
+    if (socket === connection) send(message);
+    message = undefined;
+  }, { once: true });
   connection.addEventListener('message', ({ data }) => {
     if (socket !== connection) return;
     if (data instanceof Blob) {
@@ -84,6 +107,9 @@ login.addEventListener('submit', event => {
     }
     const message = JSON.parse(data);
     if (message.type === 'authenticated') {
+      rememberSession(message.sessionToken);
+      code.value = '';
+      showCode(false);
       login.hidden = true;
       byId('station').hidden = false;
       setBridge(false);
@@ -103,11 +129,33 @@ login.addEventListener('submit', event => {
     if (socket !== connection) return;
     socket = undefined;
     setBridge(false);
+    if (event.code === 4001 || event.code === 4002) rememberSession(undefined);
+    if (resumeToken && !leavingPage) {
+      status.textContent = 'Reconectando…';
+      reconnectTimer = setTimeout(restoreSession, 3000);
+      return;
+    }
     login.hidden = false;
     byId('station').hidden = true;
     connect.disabled = false;
     status.textContent = event.reason || 'Conexão encerrada. Conecte novamente para continuar.';
   });
+}
+
+function restoreSession() {
+  if (resumeToken && !leavingPage && !document.hidden && !socket) {
+    openConnection({ type: 'resume', sessionToken: resumeToken });
+  }
+}
+
+login.addEventListener('submit', event => {
+  event.preventDefault();
+  const token = code.value.trim();
+  if (token.length < 6) {
+    status.textContent = 'Digite um código com pelo menos seis caracteres.';
+    return;
+  }
+  openConnection({ type: 'authenticate', token });
 });
 
 function sendFrame(source) {
@@ -172,13 +220,33 @@ screen.addEventListener('click', event => {
     y: (event.clientY - bounds.top) / bounds.height });
 });
 byId('disconnect').addEventListener('click', () => {
+  rememberSession(undefined);
+  clearTimeout(reconnectTimer);
   stopCamera();
-  socket?.close();
+  if (socket?.readyState === WebSocket.OPEN) send({ type: 'logout' });
+  else {
+    socket?.close();
+    login.hidden = false;
+    byId('station').hidden = true;
+    connect.disabled = false;
+    status.textContent = 'Sessão encerrada.';
+  }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopCamera();
+  else restoreSession();
 });
 window.addEventListener('pagehide', () => {
+  leavingPage = true;
+  clearTimeout(reconnectTimer);
   stopCamera();
   socket?.close();
 });
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    leavingPage = false;
+    if (socket?.readyState >= WebSocket.CLOSING) socket = undefined;
+    restoreSession();
+  }
+});
+restoreSession();

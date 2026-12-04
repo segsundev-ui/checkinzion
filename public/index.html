@@ -19,7 +19,13 @@
   <main>
     <form id="login">
       <label for="code">Código de acesso</label>
-      <input id="code" type="password" required minlength="6" maxlength="128" autocapitalize="off" spellcheck="false">
+      <div class="code-field">
+        <input id="code" type="password" required minlength="6" maxlength="128" autocapitalize="off" spellcheck="false">
+        <button id="toggle-code" class="secondary" type="button" aria-controls="code" aria-pressed="false">
+          <span aria-hidden="true">👁</span>
+          <span id="toggle-label">Mostrar</span>
+        </button>
+      </div>
       <button id="connect">Conectar</button>
     </form>
     <p id="status" role="status" aria-live="polite">A estação está desconectada.</p>

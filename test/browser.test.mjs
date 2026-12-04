@@ -103,6 +103,10 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
   await cdp('Page.navigate', { url });
   await waitUntil(() => evaluate('Boolean(document.querySelector("#connect"))'), 'A página não abriu');
   assert.equal(await evaluate('document.title'), 'Check-in do Festival');
+  await evaluate('document.querySelector("#toggle-code").click()');
+  assert.equal(await evaluate('document.querySelector("#code").type'), 'text');
+  await evaluate('document.querySelector("#toggle-code").click()');
+  assert.equal(await evaluate('document.querySelector("#code").type'), 'password');
   await evaluate(`document.querySelector("#code").value = ${JSON.stringify(operatorToken)};
     document.querySelector("#connect").click();`);
   await waitUntil(
@@ -119,4 +123,14 @@ test('envia JPEG da câmera simulada em uma janela de tamanho de iPhone', {
     'A parada da câmera não chegou à ponte',
   );
   assert.equal(await evaluate('document.querySelector("#preview").srcObject'), null);
+  await cdp('Page.reload');
+  await waitUntil(
+    () => evaluate('document.querySelector("#login")?.hidden && document.querySelector("#screen").naturalWidth === 512'),
+    'A página não recuperou a sessão depois de recarregar',
+  );
+  assert.equal(await evaluate('document.querySelector("#code").value'), '');
+  assert.equal(await evaluate('sessionStorage.getItem("checkin-festival-session").length'), 43);
+  await evaluate('document.querySelector("#disconnect").click()');
+  await waitUntil(() => evaluate('!document.querySelector("#login").hidden'), 'O botão Sair não encerrou a sessão');
+  assert.equal(await evaluate('sessionStorage.getItem("checkin-festival-session")'), null);
 });

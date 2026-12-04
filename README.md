@@ -82,9 +82,10 @@ Use um Linux x86-64 com [KVM e Android Emulator](https://github.com/google/andro
 ## Validação com iPhone e pulseira
 
 1. Abra a URL HTTPS no Safari. Use **Compartilhar → Adicionar à Tela de Início**. Ative **Abrir como App da Web** se a opção aparecer.
-2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Assim que um Android ficar disponível, toque em **Abrir câmera**. Use **Sair** para liberar o Android para o próximo celular.
-3. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
-4. Se a pulseira também tiver NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. Leitura obrigatória do chip precisa de um equipamento compatível. A câmera do PWA lê apenas o código impresso.
+2. Abra pelo ícone, informe o **Código de acesso** e toque em **Conectar**. Use o olho para conferir o código enquanto digita. A sessão pode ser retomada na mesma aba por até 12 horas. Ao clicar em **Sair**, o site encerra a sessão e libera o Android para o próximo celular.
+3. Assim que um Android ficar disponível, toque em **Abrir câmera**. A mensagem **Aguardando um emulador Android** indica que o código foi aceito e o site está esperando a conexão da ponte.
+4. Use uma pulseira de teste. Confirme que o APK apresenta o resultado e que a entrada aparece no sistema oficial. Teste também um código inválido e a releitura da mesma pulseira. Verifique a reação do aplicativo à perda de rede antes de usar com público.
+5. Se a pulseira também tiver NFC, confirme com o fornecedor se o código impresso habilita o mesmo fluxo de entrada. Leitura obrigatória do chip precisa de um equipamento compatível. A câmera do PWA lê apenas o código impresso.
 
 ## Mais de um celular ao mesmo tempo
 

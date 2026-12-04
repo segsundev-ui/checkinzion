@@ -18,6 +18,13 @@ function screenFrame(session) {
   return Buffer.concat([header, screenImage]);
 }
 
+async function acceptedSession(phone) {
+  const response = await phone.take();
+  assert.equal(response.type, 'authenticated');
+  assert.match(response.sessionToken, /^[a-zA-Z0-9_-]{43}$/);
+  return response.sessionToken;
+}
+
 async function station(t, stations) {
   const relay = createRelay({ operatorToken, bridgeToken, origin, stations });
   relay.listen(0, '127.0.0.1');
@@ -60,7 +67,7 @@ test('simula o iPhone enviando quadros e recebendo a tela do Android', async t =
   assert.deepEqual(await android.take(), { type: 'operator', connected: false });
   const iphone = await service.browser();
   iphone.send({ type: 'authenticate', token: operatorToken });
-  assert.deepEqual(await iphone.take(), { type: 'authenticated' });
+  await acceptedSession(iphone);
   assert.deepEqual(await iphone.take(), { type: 'bridge', connected: true });
   const assignment = await android.take();
   assert.deepEqual(assignment, { type: 'operator', connected: true, session: 1 });
@@ -106,7 +113,7 @@ test('recupera a ponte depois de uma queda e exige reabrir a câmera', async t =
   const service = await station(t);
   const iphone = await service.browser();
   iphone.send({ type: 'authenticate', token: operatorToken });
-  assert.deepEqual(await iphone.take(), { type: 'authenticated' });
+  await acceptedSession(iphone);
   assert.deepEqual(await iphone.take(), { type: 'queued', position: 1, androids: 0 });
   const android = await service.bridge();
   assert.deepEqual(await iphone.take(), { type: 'bridge', connected: true });
@@ -180,7 +187,7 @@ test('distribui dez celulares com o mesmo código e libera a fila sem reaproveit
     androids.push(android);
     const phone = await service.browser();
     phone.send({ type: 'authenticate', token: operatorToken });
-    assert.deepEqual(await phone.take(), { type: 'authenticated' });
+    await acceptedSession(phone);
     assert.deepEqual(await phone.take(), { type: 'bridge', connected: true });
     phones.push(phone);
     const assignment = await android.take();
@@ -202,7 +209,7 @@ test('distribui dez celulares com o mesmo código e libera a fila sem reaproveit
 
   const waiting = await service.browser();
   waiting.send({ type: 'authenticate', token: operatorToken });
-  assert.deepEqual(await waiting.take(), { type: 'authenticated' });
+  await acceptedSession(waiting);
   assert.deepEqual(await waiting.take(), { type: 'queued', position: 1, androids: 10 });
   waiting.send({ type: 'camera', active: true });
   waiting.send(signedImage);
@@ -216,4 +223,24 @@ test('distribui dez celulares com o mesmo código e libera a fila sem reaproveit
   androids[0].send(screenFrame(newAssignment.session));
   assert.deepEqual(await waiting.take(), screenImage);
   assert.equal(waiting.inbox.length, 0);
+});
+
+test('retoma a sessão sem o código e invalida a sessão ao sair', async t => {
+  const service = await station(t);
+  const first = await service.browser();
+  first.send({ type: 'authenticate', token: operatorToken });
+  const sessionToken = await acceptedSession(first);
+  await first.take();
+  const previousClose = once(first.peer, 'close');
+
+  const resumed = await service.browser();
+  resumed.send({ type: 'resume', sessionToken });
+  assert.equal(await acceptedSession(resumed), sessionToken);
+  assert.equal((await previousClose)[0], 4001);
+  resumed.send({ type: 'logout' });
+  assert.equal((await once(resumed.peer, 'close'))[0], 1000);
+
+  const signedOut = await service.browser();
+  signedOut.send({ type: 'resume', sessionToken });
+  assert.equal((await once(signedOut.peer, 'close'))[0], 4002);
 });

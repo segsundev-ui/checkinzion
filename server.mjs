@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
@@ -21,6 +21,8 @@ const SESSION_HEADER = 4;
 const MAX_ANDROID_SESSIONS = 10;
 const MAX_WAITING_OPERATORS = 30;
 const AUTH_WINDOW = 60_000;
+const ACCESS_SESSION_LIFETIME = 12 * 60 * 60 * 1000;
+const MAX_ACCESS_SESSIONS = 512;
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function matches(secret, candidate) {
@@ -81,6 +83,7 @@ function relayCredentials(operatorToken, bridgeToken, stations) {
 export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
   const { pools, fixedStations, defaultBridge } = relayCredentials(operatorToken, bridgeToken, stations);
   const connectedBridges = new Map();
+  const accessSessions = new Map();
   const failedByAddress = new Map();
   let authWindowEnd = 0;
   let failedLogins = 0;
@@ -88,6 +91,21 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
   const appOrigin = new URL(origin).origin;
   const socketOrigin = appOrigin.replace(/^http/, 'ws');
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SCREEN + SESSION_HEADER });
+
+  function issueSession(pool, now) {
+    for (const [id, entry] of accessSessions) {
+      if (entry.expiresAt <= now) accessSessions.delete(id);
+    }
+    if (accessSessions.size >= MAX_ACCESS_SESSIONS) {
+      const inactive = [...accessSessions.values()].find(entry => !entry.socket);
+      if (!inactive) return undefined;
+      accessSessions.delete(inactive.id);
+    }
+    const id = randomBytes(32).toString('base64url');
+    const entry = { id, pool, expiresAt: now + ACCESS_SESSION_LIFETIME };
+    accessSessions.set(id, entry);
+    return entry;
+  }
 
   function dispatch(pool) {
     pool.waiting = pool.waiting.filter(operator => operator.socket.readyState === WebSocket.OPEN);
@@ -174,6 +192,7 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
           dispatch(slot.pool);
         }
         if (operator) {
+          if (operator.access.socket === connection) operator.access.socket = undefined;
           if (operator.slot) {
             operator.slot.operator = undefined;
             operator.slot.cameraOn = false;
@@ -209,29 +228,46 @@ export function createRelay({ operatorToken, bridgeToken, origin, stations }) {
         const message = binary ? null : json(data);
         if (!operator) {
           const now = Date.now();
-          if (now >= authWindowEnd) {
-            authWindowEnd = now + AUTH_WINDOW;
-            failedLogins = 0;
-            failedByAddress.clear();
-          }
-          const failures = failedByAddress.get(address) ?? 0;
-          if (failedLogins >= 120 || failures >= 10) {
-            return connection.close(1008, 'Muitas tentativas. Aguarde um minuto.');
-          }
-          const pool = message?.type === 'authenticate' && pools.find(group => matches(group.secret, message.token));
-          if (!pool) {
-            failedLogins++;
-            failedByAddress.set(address, failures + 1);
-            return connection.close(1008, 'Código inválido');
+          let access;
+          let pool;
+          if (message?.type === 'resume') {
+            access = accessSessions.get(message.sessionToken);
+            if (!access || access.expiresAt <= now) return connection.close(4002, 'Sessão expirada. Digite o código de acesso.');
+            pool = access.pool;
+          } else {
+            if (now >= authWindowEnd) {
+              authWindowEnd = now + AUTH_WINDOW;
+              failedLogins = 0;
+              failedByAddress.clear();
+            }
+            const failures = failedByAddress.get(address) ?? 0;
+            if (failedLogins >= 120 || failures >= 10) {
+              return connection.close(1008, 'Muitas tentativas. Aguarde um minuto.');
+            }
+            pool = message?.type === 'authenticate' && pools.find(group => matches(group.secret, message.token));
+            if (!pool) {
+              failedLogins++;
+              failedByAddress.set(address, failures + 1);
+              return connection.close(1008, 'Código inválido');
+            }
           }
           if (pool.waiting.length >= MAX_WAITING_OPERATORS) return connection.close(1013, 'Fila cheia. Tente novamente em instantes.');
+          access ??= issueSession(pool, now);
+          if (!access) return connection.close(1013, 'Limite de sessões atingido. Tente novamente em instantes.');
           clearTimeout(authTimeout);
-          operator = { socket: connection, pool };
+          access.socket?.close(4001, 'Sessão retomada em outra aba.');
+          access.socket = connection;
+          operator = { socket: connection, pool, access };
           pool.waiting.push(operator);
-          send(connection, { type: 'authenticated' });
+          send(connection, { type: 'authenticated', sessionToken: access.id });
           dispatch(pool);
           return;
         }
+        if (message?.type === 'logout') {
+          if (operator.access.socket === connection) accessSessions.delete(operator.access.id);
+          return connection.close(1000);
+        }
+        if (operator.access.socket !== connection) return;
         const station = operator.slot;
         if (!station) return;
         if (binary) {
